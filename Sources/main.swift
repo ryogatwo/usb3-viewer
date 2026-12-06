@@ -84,6 +84,35 @@ final class MeterAudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {}
 }
 
+enum CaptureFPS {
+    static let common: [Double] = [1, 5, 10, 15, 20, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 90, 100, 119.88, 120, 144, 165, 240]
+    static func accepts(_ fps: Double, minimum: Double, maximum: Double) -> Bool {
+        fps.isFinite && fps > 0 && fps >= minimum - 0.000001 && fps <= maximum + 0.000001
+    }
+    static func menuRates(_ ranges: [(Double, Double)]) -> [Double] {
+        var rates: [Double] = []
+        for (minimum, maximum) in ranges where minimum.isFinite && maximum.isFinite && minimum > 0 && maximum >= minimum {
+            for fps in [minimum, maximum] + common.filter({ accepts($0, minimum: minimum, maximum: maximum) }) {
+                if !rates.contains(where: { abs($0 - fps) < 0.001 }) { rates.append(fps) }
+            }
+        }
+        return rates.sorted(by: >)
+    }
+    static func label(_ fps: Double) -> String {
+        if abs(fps - fps.rounded()) < 0.001 { return String(format: "%.0f", fps) }
+        var result = String(format: "%.3f", fps)
+        while result.last == "0" { result.removeLast() }
+        if result.last == "." { result.removeLast() }
+        return result
+    }
+    static func duration(_ fps: Double, in range: AVFrameRateRange) -> CMTime {
+        if abs(fps - range.maxFrameRate) < 0.000001 { return range.minFrameDuration }
+        if abs(fps - range.minFrameRate) < 0.000001 { return range.maxFrameDuration }
+        let requested = CMTime(seconds: 1 / fps, preferredTimescale: 1_000_000_000)
+        return CMTimeMaximum(range.minFrameDuration, CMTimeMinimum(range.maxFrameDuration, requested))
+    }
+}
+
 struct PreviewModeRank {
     let fps: Double
     let pixels: Int64
@@ -142,6 +171,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let preview = PreviewView(frame: .zero)
     let videoPicker = NSPopUpButton()
     let audioPicker = NSPopUpButton()
+    let fpsPicker = NSPopUpButton()
+    var selectedFPS: Double?
     let status = NSTextField(labelWithString: "Starting…")
     let saveStatus = NSTextField(labelWithString: "")
     var videoDevices: [AVCaptureDevice] = []
@@ -226,6 +257,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         let devices = NSStackView(); devices.orientation = .horizontal; devices.spacing = 10
         videoPicker.target = self; videoPicker.action = #selector(selectionChanged)
+        fpsPicker.target = self; fpsPicker.action = #selector(fpsChanged)
+        fpsPicker.toolTip = "Supported capture frame rates for the selected video device. Auto chooses the fastest suitable mode. Your choice is saved per device."
+        fpsPicker.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        fpsPicker.addItem(withTitle: "Auto (fastest)")
+        fpsPicker.isEnabled = false
         audioPicker.target = self; audioPicker.action = #selector(selectionChanged)
         videoPicker.toolTip = "Video input. Click Save Defaults to use this device on future launches."
         audioPicker.toolTip = "Audio input. Click Save Defaults to use this device on future launches."
@@ -233,7 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         audioPicker.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let save = NSButton(title: "Save Defaults", target: self, action: #selector(saveDefaults))
         save.bezelStyle = .rounded
-        for v in [NSTextField(labelWithString: "Video"), videoPicker, NSTextField(labelWithString: "Audio"), audioPicker, save] { devices.addArrangedSubview(v) }
+        for v in [NSTextField(labelWithString: "Video"), videoPicker, NSTextField(labelWithString: "Audio"), audioPicker, NSTextField(labelWithString: "FPS"), fpsPicker, save] { devices.addArrangedSubview(v) }
         let actions = NSStackView(); actions.orientation = .horizontal; actions.spacing = 10
         muteButton.target = self; muteButton.action = #selector(toggleMute); muteButton.bezelStyle = .rounded
         meterButton.target = self; meterButton.action = #selector(toggleMeters); meterButton.bezelStyle = .rounded
@@ -303,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         meters.update([])
         meterButton.title = metersEnabled ? "Hide Meters" : "Show Meters"
         let enabled = metersEnabled
+        let requestedFPS = selectedFPS
         queue.async { [self] in
             stopMeterPolling()
             session.beginConfiguration()
@@ -312,7 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             var lockedVideo: AVCaptureDevice?
             if let device = session.inputs.compactMap({ ($0 as? AVCaptureDeviceInput)?.device }).first(where: { $0.hasMediaType(.video) }) {
-                if (try? lockFastVideo(device)) != nil { lockedVideo = device }
+                if (try? lockFastVideo(device, requestedFPS: requestedFPS)) != nil { lockedVideo = device }
             }
             session.commitConfiguration()
             lockedVideo?.unlockForConfiguration()
@@ -347,7 +384,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         videoDevices = devices(for: .video); audioDevices = devices(for: .audio)
         fill(videoPicker, devices: videoDevices, preferred: oldVideo ?? defaults.string(forKey: "videoID"), savedName: defaults.string(forKey: "videoName") ?? "USB3 Video")
         fill(audioPicker, devices: audioDevices, preferred: oldAudio ?? defaults.string(forKey: "audioID"), savedName: defaults.string(forKey: "audioName") ?? "USB3 Audio")
+        let unavailableFPS = refreshFPSChoices()
         saveStatus.stringValue = defaults.string(forKey: "videoName").map { "Defaults: \($0) + \(defaults.string(forKey: "audioName") ?? "USB3 Audio")" } ?? "Choose inputs, then Save Defaults."
+        if unavailableFPS { saveStatus.stringValue += " • Saved FPS unavailable; using Auto." }
     }
     func fill(_ picker: NSPopUpButton, devices: [AVCaptureDevice], preferred: String?, savedName: String) {
         picker.removeAllItems()
@@ -364,7 +403,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    @objc func selectionChanged() {
+    @discardableResult
+    func refreshFPSChoices() -> Bool {
+        fpsPicker.removeAllItems()
+        fpsPicker.addItem(withTitle: "Auto (fastest)")
+        selectedFPS = nil
+        guard let id = videoPicker.selectedItem?.representedObject as? String,
+              let device = videoDevices.first(where: { $0.uniqueID == id }) else {
+            fpsPicker.isEnabled = false
+            return false
+        }
+        let ranges = device.formats.flatMap { $0.videoSupportedFrameRateRanges }.map { ($0.minFrameRate, $0.maxFrameRate) }
+        let rates = CaptureFPS.menuRates(ranges)
+        for fps in rates {
+            fpsPicker.addItem(withTitle: "\(CaptureFPS.label(fps)) fps")
+            fpsPicker.lastItem?.representedObject = NSNumber(value: fps)
+        }
+        fpsPicker.isEnabled = !rates.isEmpty
+        let saved = (defaults.dictionary(forKey: "preferredFrameRates")?[id] as? NSNumber)?.doubleValue
+        if let saved, let index = rates.firstIndex(where: { abs($0 - saved) < 0.000001 }) {
+            fpsPicker.selectItem(at: index + 1)
+            selectedFPS = rates[index]
+            return false
+        }
+        return saved != nil
+    }
+
+    @objc func fpsChanged() {
+        selectedFPS = (fpsPicker.selectedItem?.representedObject as? NSNumber)?.doubleValue
+        if let id = videoPicker.selectedItem?.representedObject as? String {
+            var preferences = defaults.dictionary(forKey: "preferredFrameRates") ?? [:]
+            if let selectedFPS { preferences[id] = selectedFPS } else { preferences.removeValue(forKey: id) }
+            defaults.set(preferences, forKey: "preferredFrameRates")
+        }
+        saveStatus.stringValue = "Capture FPS saved: \(selectedFPS.map { CaptureFPS.label($0) + " fps" } ?? "Auto (fastest)")."
+        runtimeFailure = false
+        startCapture()
+    }
+
+    @objc func selectionChanged(_ sender: NSPopUpButton) {
+        if sender === videoPicker { refreshFPSChoices() }
         saveStatus.stringValue = "Selection changed — click Save Defaults to remember it."
         runtimeFailure = false; startCapture()
     }
@@ -380,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // Keep the hardware lock through commit/start on macOS so .high cannot
     // immediately renegotiate the explicit format and frame duration.
-    func lockFastVideo(_ device: AVCaptureDevice) throws -> String? {
+    func lockFastVideo(_ device: AVCaptureDevice, requestedFPS: Double?) throws -> String? {
         var choices: [(AVCaptureDevice.Format, AVFrameRateRange, PreviewModeRank)] = []
         for format in device.formats {
             let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
@@ -390,23 +468,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 choices.append((format, range, PreviewModeRank(fps: range.maxFrameRate, pixels: Int64(size.width) * Int64(size.height), nativeYUV: yuv, biPlanar: [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange].contains(subtype))))
             }
         }
+        let supported = requestedFPS.map { fps in
+            choices.filter { CaptureFPS.accepts(fps, minimum: $0.1.minFrameRate, maximum: $0.1.maxFrameRate) }
+        } ?? choices
+        // A disconnected/replaced device may no longer support a saved choice.
+        let available = supported.isEmpty ? choices : supported
         // Avoid unnecessary 4K bandwidth and scaling for this live viewer.
-        let hd = choices.filter {
+        let hd = available.filter {
             let size = CMVideoFormatDescriptionGetDimensions($0.0.formatDescription)
             return size.width <= 1920 && size.height <= 1080
         }
-        let pool = hd.isEmpty ? choices : hd
+        let pool = hd.isEmpty ? available : hd
         guard let best = pool.reduce(nil as (AVCaptureDevice.Format, AVFrameRateRange, PreviewModeRank)?, { current, candidate in
             guard let current else { return candidate }
+            if requestedFPS != nil && !supported.isEmpty {
+                let a = PreviewModeRank(fps: 0, pixels: candidate.2.pixels, nativeYUV: candidate.2.nativeYUV, biPlanar: candidate.2.biPlanar)
+                let b = PreviewModeRank(fps: 0, pixels: current.2.pixels, nativeYUV: current.2.nativeYUV, biPlanar: current.2.biPlanar)
+                return a.preferred(over: b) ? candidate : current
+            }
             return candidate.2.preferred(over: current.2) ? candidate : current
         }) else { return nil }
         try device.lockForConfiguration()
         device.activeFormat = best.0
-        // Use the device's exact supported rational duration, not a rounded 1/60.
-        device.activeVideoMinFrameDuration = best.1.minFrameDuration
-        device.activeVideoMaxFrameDuration = best.1.minFrameDuration
+        // Preserve exact rational durations for discrete device rates.
+        let actualFPS = !supported.isEmpty ? (requestedFPS ?? best.1.maxFrameRate) : best.1.maxFrameRate
+        let duration = CaptureFPS.duration(actualFPS, in: best.1)
+        device.activeVideoMinFrameDuration = duration
+        device.activeVideoMaxFrameDuration = duration
         let size = CMVideoFormatDescriptionGetDimensions(best.0.formatDescription)
-        return "\(size.width)×\(size.height) @ \(String(format: "%.0f", best.2.fps)) fps"
+        return "\(size.width)×\(size.height) @ \(CaptureFPS.label(actualFPS)) fps"
     }
 
     func startCapture() {
@@ -418,6 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let audio = audioDevices.first { $0.uniqueID == audioID }
         let playbackVolume = muted ? Float(0) : volume
         let includeMeters = metersEnabled
+        let requestedFPS = selectedFPS
         configuring = true
         status.stringValue = "Connecting to capture device…"
         queue.async { [self] in
@@ -457,7 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if statsSink != nil && session.canAddOutput(statsOutput) { session.addOutput(statsOutput) }
             if videoConnected, let video {
                 do {
-                    if let mode = try lockFastVideo(video) { lockedVideo = video; modeDescription = mode }
+                    if let mode = try lockFastVideo(video, requestedFPS: requestedFPS) { lockedVideo = video; modeDescription = mode }
                 } catch { messages.append("Fast capture mode unavailable: \(error.localizedDescription)") }
             }
             session.commitConfiguration()
@@ -483,13 +574,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func updateVolume() { let v: Float = muted ? 0 : volume; queue.async { self.audioPreview.volume = v } }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.3.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.4.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
 }
 
-if CommandLine.arguments.contains("--test-preview-policy") {
+if CommandLine.arguments.contains("--test-fps-policy") {
+    precondition(CaptureFPS.menuRates([(30.00003, 30.00003), (60.00024, 60.00024)]) == [60.00024, 30.00003])
+    precondition(CaptureFPS.menuRates([(15, 60)]).contains(29.97))
+    precondition(!CaptureFPS.menuRates([(15, 30)]).contains(60))
+    precondition(!CaptureFPS.accepts(60, minimum: 30, maximum: 30))
+    precondition(!CaptureFPS.accepts(.nan, minimum: 15, maximum: 60))
+    precondition(CaptureFPS.label(60.00024) == "60")
+    precondition(CaptureFPS.label(59.94) == "59.94")
+    precondition(CaptureFPS.menuRates([(15, 60.00024)]).filter { CaptureFPS.label($0) == "60" }.count == 1)
+    precondition(CaptureFPS.menuRates([(.nan, 60), (-1, 30), (60, 30)]).isEmpty)
+    print("Passed 9 FPS policy checks: discrete/continuous rates, unsupported rates, exact labels, and invalid ranges.")
+} else if CommandLine.arguments.contains("--test-preview-policy") {
     let hd60 = PreviewModeRank(fps: 60.00024, pixels: 1920 * 1080, nativeYUV: true)
     precondition(hd60.preferred(over: PreviewModeRank(fps: 30, pixels: 3840 * 2160, nativeYUV: true)))
     precondition(hd60.preferred(over: PreviewModeRank(fps: 60, pixels: 1920 * 1080, nativeYUV: false)))

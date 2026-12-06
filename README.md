@@ -9,6 +9,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 ## Features
 
 - Direct native video preview and audio monitoring through the Mac’s system audio output.
+- FPS selector with device-supported choices and a saved preference per video device. Auto selects the fastest suitable mode.
 - Explicit fast capture mode: highest supported frame rate within 1080p, preferring native YUV formats. The tested USB3 card runs at 1080p60.
 - Saved video and audio input selections, including USB3 Video and USB3 Digital Audio capture devices.
 - Automatic USB3 input selection on first launch when available.
@@ -21,7 +22,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Download and run
 
-Download **USB3-Viewer-v1.3.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.4.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 
@@ -30,6 +31,8 @@ The distributed app is locally ad-hoc signed; it is not Apple-notarized. macOS m
 1. Launch **USB3 Viewer** and allow Camera and Microphone access when prompted.
 2. Choose the desired **Video** and **Audio** inputs.
 3. Click **Save Defaults** to use both selections on future launches.
+
+Choose **FPS** to apply a supported capture rate immediately; this choice is saved automatically for that video device. **Auto (fastest)** keeps the low-latency automatic mode. The tested card offers 10, 20, 30, 50, and 60 fps. For devices with continuous rate ranges, the selector offers standard rates inside those ranges plus their endpoints. If a saved rate is unavailable, the app uses Auto and shows a notice.
 
 The capture feed starts automatically. Audio plays through your current macOS output device. If QuickTime or another app holds the capture device and the feed fails, close its capture window, then click **Retry**.
 
