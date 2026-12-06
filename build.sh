@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h}"
-APP="$PWD/USB3 Viewer.app"
+APP="${APP_OUTPUT:-$PWD/USB3 Viewer.app}"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" .build/module-cache
 xcrun swiftc -swift-version 5 -O -module-cache-path "$PWD/.build/module-cache" -target arm64-apple-macosx13.0 Sources/main.swift -o "$APP/Contents/MacOS/USB3Viewer" -framework AppKit -framework AVFoundation
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -14,8 +14,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>USB3 Viewer</string>
 <key>CFBundleDisplayName</key><string>USB3 Viewer</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.1.0</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSCameraUsageDescription</key><string>Display live video from your selected USB capture device.</string>
@@ -23,7 +23,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSCameraUseExternalDeviceType</key><true/>
 </dict></plist>
 PLIST
-./build-icon.sh
+if [[ ! -f Assets/USB3Viewer.icns || Assets/USB3Viewer.png -nt Assets/USB3Viewer.icns ]]; then
+    ./build-icon.sh
+fi
 cp Assets/USB3Viewer.icns "$APP/Contents/Resources/USB3Viewer.icns"
 codesign --force --sign - --identifier local.james.usb3viewer "$APP"
 print "Built: $APP"

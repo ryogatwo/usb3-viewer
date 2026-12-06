@@ -11,6 +11,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 - Live video preview and audio monitoring through the Mac’s system audio output.
 - Saved video and audio input selections, including USB3 Video and USB3 Digital Audio capture devices.
 - Automatic USB3 input selection on first launch when available.
+- Separate left/right input audio meters with dBFS readings, colored level bars, and held peak markers.
 - Volume and mute controls that persist between launches.
 - Full-screen viewing and a Retry button for reconnecting.
 - Waits for a saved device instead of silently switching to a different camera or microphone.
@@ -18,7 +19,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Download and run
 
-Download **USB3-Viewer-v1.0.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.1.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 
@@ -29,6 +30,8 @@ The distributed app is locally ad-hoc signed; it is not Apple-notarized. macOS m
 3. Click **Save Defaults** to use both selections on future launches.
 
 The capture feed starts automatically. Audio plays through your current macOS output device. If QuickTime or another app holds the capture device and the feed fails, close its capture window, then click **Retry**.
+
+The meters show input levels before playback volume and mute, on a −60 to 0 dBFS scale. Yellow starts at −12 dBFS and red at −3 dBFS. A white marker shows the held peak. A missing channel displays a dash, so mono devices do not appear to supply stereo.
 
 ## Controls
 

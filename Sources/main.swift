@@ -14,10 +14,79 @@ final class PreviewView: NSView {
     override func layout() { super.layout(); preview.frame = bounds }
 }
 
+// Input meters are independent of playback volume and mute.
+final class StereoMeterView: NSView {
+    struct Reading {
+        let average: Float
+        let peak: Float
+        static func position(_ decibels: Float) -> CGFloat {
+            guard decibels.isFinite else { return 0 }
+            return CGFloat(min(1, max(0, (decibels + 60) / 60)))
+        }
+    }
+    var readings: [Reading] = [] { didSet { needsDisplay = true } }
+    override var intrinsicContentSize: NSSize { NSSize(width: 700, height: 66) }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        toolTip = "Input audio levels before volume and mute. Green: normal; yellow: above −12 dBFS; red: above −3 dBFS. White line: held peak."
+        setAccessibilityElement(true)
+        setAccessibilityLabel("Stereo input level meters")
+        setAccessibilityRole(.levelIndicator)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func update(_ values: [Reading]) {
+        readings = Array(values.prefix(2))
+        let labels = ["Left", "Right"]
+        setAccessibilityValue((0..<2).map { i in
+            i < readings.count ? "\(labels[i]): \(String(format: "%.1f", readings[i].average)) dBFS" : "\(labels[i]): no channel"
+        }.joined(separator: "; "))
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        let text: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+        let left: CGFloat = 25
+        let width = max(100, bounds.width - left - 90)
+        "INPUT".draw(at: NSPoint(x: 0, y: 52), withAttributes: text)
+        for tick in [-60, -48, -36, -24, -12, 0] {
+            let x = left + width * Reading.position(Float(tick))
+            "\(tick)".draw(at: NSPoint(x: x - 7, y: 0), withAttributes: text)
+        }
+        for channel in 0..<2 {
+            let y: CGFloat = channel == 0 ? 33 : 15
+            let available = channel < readings.count
+            let value = available ? Reading.position(readings[channel].average) : 0
+            (channel == 0 ? "L" : "R").draw(at: NSPoint(x: 4, y: y), withAttributes: text)
+            for segment in 0..<40 {
+                let fraction = CGFloat(segment + 1) / 40
+                let db = Float(fraction) * 60 - 60
+                let color: NSColor = db >= -3 ? .systemRed : db >= -12 ? .systemYellow : .systemGreen
+                (available && fraction <= value ? color : NSColor.quaternaryLabelColor).setFill()
+                NSBezierPath(roundedRect: NSRect(x: left + CGFloat(segment) * width / 40, y: y + 2, width: max(1, width / 40 - 2), height: 10), xRadius: 1, yRadius: 1).fill()
+            }
+            if available && readings[channel].peak > -60 {
+                NSColor.labelColor.setFill()
+                NSRect(x: left + (width - 2) * Reading.position(readings[channel].peak), y: y + 1, width: 2, height: 12).fill()
+            }
+            let label = available ? (readings[channel].average <= -60 ? "<−60 dBFS" : String(format: "%5.1f dBFS", readings[channel].average)) : "—"
+            label.draw(at: NSPoint(x: left + width + 10, y: y), withAttributes: text)
+        }
+    }
+}
+
+final class MeterAudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+    // AVFoundation maintains per-channel meters; consuming buffers keeps this output active.
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {}
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let session = AVCaptureSession()
     let queue = DispatchQueue(label: "local.usb3viewer.capture")
     let audioPreview = AVCaptureAudioPreviewOutput()
+    let meterOutput = AVCaptureAudioDataOutput()
+    let meterSink = MeterAudioSink()
+    let meterQueue = DispatchQueue(label: "local.usb3viewer.meter-buffers")
+    let meters = StereoMeterView(frame: .zero)
+    var meterTimer: DispatchSourceTimer?
     let defaults = UserDefaults.standard
     var window: NSWindow!
     let preview = PreviewView(frame: .zero)
@@ -47,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         muted = defaults.bool(forKey: "muted")
         muteButton.title = muted ? "Unmute" : "Mute"
         status.stringValue = "Allow Camera and Microphone access to view your capture device."
+        startMeterPolling()
         requestPermissions()
         for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -113,18 +183,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for v in [muteButton, slider, retry, full, saveStatus] { actions.addArrangedSubview(v) }
         status.font = .systemFont(ofSize: 12); status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
-        for v in [devices, actions, status] { controls.addArrangedSubview(v) }
+        for v in [devices, actions, meters, status] { controls.addArrangedSubview(v) }
         root.addSubview(preview); root.addSubview(controls)
         preview.translatesAutoresizingMaskIntoConstraints = false; controls.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             preview.leadingAnchor.constraint(equalTo: root.leadingAnchor), preview.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             preview.topAnchor.constraint(equalTo: root.topAnchor), preview.bottomAnchor.constraint(equalTo: controls.topAnchor),
             controls.leadingAnchor.constraint(equalTo: root.leadingAnchor), controls.trailingAnchor.constraint(equalTo: root.trailingAnchor), controls.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            meters.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
+            meters.heightAnchor.constraint(equalToConstant: 66),
             devices.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
             videoPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190), audioPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190),
             status.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32)
         ])
         window.center(); window.makeKeyAndOrderFront(nil)
+    }
+
+    func startMeterPolling() {
+        meterOutput.setSampleBufferDelegate(meterSink, queue: meterQueue)
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(50), leeway: .milliseconds(10))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let channels = self.session.isRunning
+                ? self.meterOutput.connection(with: .audio)?.audioChannels ?? [] : []
+            let readings = channels.prefix(2).map { channel in
+                StereoMeterView.Reading(average: channel.averagePowerLevel, peak: channel.peakHoldLevel)
+            }
+            DispatchQueue.main.async { [weak self] in self?.meters.update(readings) }
+        }
+        meterTimer = timer
+        timer.resume()
     }
 
     func requestPermissions() {
@@ -216,6 +305,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     let input = try AVCaptureDeviceInput(device: audio)
                     if session.canAddInput(input) {
                         session.addInput(input)
+                        if session.canAddOutput(meterOutput) { session.addOutput(meterOutput) }
+                        else { messages.append("Input level meters unavailable.") }
                         if session.canAddOutput(audioPreview) {
                             session.addOutput(audioPreview); audioPreview.volume = playbackVolume; audioConnected = true
                         } else { messages.append("Audio playback unavailable.") }
@@ -243,13 +334,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func updateVolume() { let v: Float = muted ? 0 : volume; queue.async { self.audioPreview.volume = v } }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.1.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { session.stopRunning() } }
+    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); meterTimer?.cancel(); queue.sync { session.stopRunning() } }
 }
 
-if CommandLine.arguments.contains("--diagnose") {
+if CommandLine.arguments.contains("--test-meters") {
+    let samples: [(Float, CGFloat)] = [(-160, 0), (-60, 0), (-30, 0.5), (0, 1), (6, 1), (.nan, 0), (-.infinity, 0)]
+    for (input, expected) in samples {
+        precondition(StereoMeterView.Reading.position(input) == expected, "Incorrect dBFS meter position")
+    }
+    print("Passed 7 meter scale checks (silence, midpoint, full scale, overload, and invalid input).")
+} else if CommandLine.arguments.contains("--diagnose") {
     for media in [AVMediaType.video, .audio] {
         print("\(media.rawValue) permission: \(AVCaptureDevice.authorizationStatus(for: media).rawValue)")
         for device in AVCaptureDevice.devices(for: media) { print("\(media.rawValue): \(device.localizedName) [\(device.uniqueID)]") }
