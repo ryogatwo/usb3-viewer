@@ -1,0 +1,64 @@
+<p align="center"><img src="Assets/USB3Viewer.png" width="180" alt="USB3 Viewer icon"></p>
+
+# USB3 Viewer
+
+A lightweight native macOS app for watching a live USB capture feed without selecting the video and audio inputs every time you open it.
+
+Select your devices once, click **Save Defaults**, and launch directly into the same setup next time. Built with Swift, AppKit, and AVFoundation.
+
+## Features
+
+- Live video preview and audio monitoring through the Mac’s system audio output.
+- Saved video and audio input selections, including USB3 Video and USB3 Digital Audio capture devices.
+- Automatic USB3 input selection on first launch when available.
+- Volume and mute controls that persist between launches.
+- Full-screen viewing and a Retry button for reconnecting.
+- Waits for a saved device instead of silently switching to a different camera or microphone.
+- No media recording, uploads, analytics, or network service required.
+
+## Download and run
+
+Download **USB3-Viewer-v1.0.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+
+**Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
+
+The distributed app is locally ad-hoc signed; it is not Apple-notarized. macOS may require you to allow it through System Settings → Privacy & Security when opening a downloaded copy.
+
+1. Launch **USB3 Viewer** and allow Camera and Microphone access when prompted.
+2. Choose the desired **Video** and **Audio** inputs.
+3. Click **Save Defaults** to use both selections on future launches.
+
+The capture feed starts automatically. Audio plays through your current macOS output device. If QuickTime or another app holds the capture device and the feed fails, close its capture window, then click **Retry**.
+
+## Controls
+
+| Action | Shortcut |
+| --- | --- |
+| Full screen | Control-Command-F |
+| Mute / unmute | Command-M |
+| Retry capture | Command-R |
+| Quit | Command-Q |
+
+## Build from source
+
+Install Xcode or its command line tools, then run:
+
+```sh
+git clone https://github.com/ryogatwo/usb3-viewer.git
+cd usb3-viewer
+./build.sh
+open "USB3 Viewer.app"
+```
+
+The build script compiles the Apple Silicon executable, packages all macOS icon sizes, and signs the app locally. No third-party packages or API keys are required.
+
+- `Sources/main.swift` — app UI and capture session.
+- `build.sh` — app bundle builder.
+- `build-icon.sh` — PNG-to-ICNS packaging.
+- `Assets/` — icon artwork and its generation prompt. Artwork was created with OpenAI’s image generator.
+
+## Privacy and limitations
+
+Camera permission is used for the selected video input. Microphone permission is used for the selected audio input. Device preferences are stored locally with macOS UserDefaults; they are not included in this repository or the app download. The app previews media and does not save audio or video files.
+
+Latency depends on the capture hardware and signal format. This is a live capture viewer; it does not include QuickTime’s recording, editing, or media-file playback features.

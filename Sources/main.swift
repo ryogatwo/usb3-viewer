@@ -1,0 +1,263 @@
+import AppKit
+import AVFoundation
+
+final class PreviewView: NSView {
+    let preview = AVCaptureVideoPreviewLayer()
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        preview.videoGravity = .resizeAspect
+        layer?.addSublayer(preview)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layout() { super.layout(); preview.frame = bounds }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let session = AVCaptureSession()
+    let queue = DispatchQueue(label: "local.usb3viewer.capture")
+    let audioPreview = AVCaptureAudioPreviewOutput()
+    let defaults = UserDefaults.standard
+    var window: NSWindow!
+    let preview = PreviewView(frame: .zero)
+    let videoPicker = NSPopUpButton()
+    let audioPicker = NSPopUpButton()
+    let status = NSTextField(labelWithString: "Starting…")
+    let saveStatus = NSTextField(labelWithString: "")
+    var videoDevices: [AVCaptureDevice] = []
+    var audioDevices: [AVCaptureDevice] = []
+    var observers: [NSObjectProtocol] = []
+    var retryTimer: Timer?
+    var configuring = false
+    var pendingConfiguration = false
+    var permissionGranted = false
+    var muted = false
+    var volume: Float = 1
+    var currentVideoID: String?
+    var currentAudioID: String?
+    var runtimeFailure = false
+    let muteButton = NSButton(title: "Mute", target: nil, action: nil)
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenus()
+        buildWindow()
+        preview.preview.session = session
+        volume = defaults.object(forKey: "volume") as? Float ?? 1
+        muted = defaults.bool(forKey: "muted")
+        muteButton.title = muted ? "Unmute" : "Mute"
+        status.stringValue = "Allow Camera and Microphone access to view your capture device."
+        requestPermissions()
+        for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.refreshDevices(); self?.startCapture()
+            })
+        }
+        observers.append(NotificationCenter.default.addObserver(forName: .AVCaptureSessionRuntimeError, object: session, queue: .main) { [weak self] note in
+            self?.runtimeFailure = true
+            self?.status.stringValue = "Capture interrupted. Close other capture windows if needed, then click Retry."
+        })
+        retryTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self, self.permissionGranted, !self.configuring, !self.runtimeFailure else { return }
+            if self.currentVideoID == nil {
+                self.refreshDevices(); self.startCapture()
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func buildMenus() {
+        let menu = NSMenu()
+        let appItem = NSMenuItem(); menu.addItem(appItem)
+        let appMenu = NSMenu(); appItem.submenu = appMenu
+        appMenu.addItem(withTitle: "About USB3 Viewer", action: #selector(about), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit USB3 Viewer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let viewItem = NSMenuItem(); menu.addItem(viewItem)
+        let viewMenu = NSMenu(title: "View"); viewItem.submenu = viewMenu
+        viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(fullScreen), keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
+        viewMenu.addItem(withTitle: "Mute / Unmute", action: #selector(toggleMute), keyEquivalent: "m")
+        viewMenu.addItem(withTitle: "Retry Capture", action: #selector(retry), keyEquivalent: "r")
+        NSApp.mainMenu = menu
+    }
+
+    func buildWindow() {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "USB3 Viewer"
+        window.minSize = NSSize(width: 860, height: 480)
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.fullScreenPrimary]
+        let root = NSView(); window.contentView = root
+        let controls = NSStackView(); controls.orientation = .vertical; controls.alignment = .leading; controls.spacing = 10
+        controls.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
+        let devices = NSStackView(); devices.orientation = .horizontal; devices.spacing = 10
+        videoPicker.target = self; videoPicker.action = #selector(selectionChanged)
+        audioPicker.target = self; audioPicker.action = #selector(selectionChanged)
+        videoPicker.toolTip = "Video input. Click Save Defaults to use this device on future launches."
+        audioPicker.toolTip = "Audio input. Click Save Defaults to use this device on future launches."
+        videoPicker.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        audioPicker.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let save = NSButton(title: "Save Defaults", target: self, action: #selector(saveDefaults))
+        save.bezelStyle = .rounded
+        for v in [NSTextField(labelWithString: "Video"), videoPicker, NSTextField(labelWithString: "Audio"), audioPicker, save] { devices.addArrangedSubview(v) }
+        let actions = NSStackView(); actions.orientation = .horizontal; actions.spacing = 10
+        muteButton.target = self; muteButton.action = #selector(toggleMute); muteButton.bezelStyle = .rounded
+        let slider = NSSlider(value: Double(defaults.object(forKey: "volume") as? Float ?? 1), minValue: 0, maxValue: 1, target: self, action: #selector(volumeChanged(_:)))
+        slider.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        slider.toolTip = "Capture audio playback volume"
+        let retry = NSButton(title: "Retry", target: self, action: #selector(self.retry))
+        let full = NSButton(title: "Full Screen", target: self, action: #selector(fullScreen))
+        saveStatus.textColor = .secondaryLabelColor
+        saveStatus.font = .systemFont(ofSize: 11)
+        for v in [muteButton, slider, retry, full, saveStatus] { actions.addArrangedSubview(v) }
+        status.font = .systemFont(ofSize: 12); status.textColor = .secondaryLabelColor
+        status.lineBreakMode = .byTruncatingTail
+        for v in [devices, actions, status] { controls.addArrangedSubview(v) }
+        root.addSubview(preview); root.addSubview(controls)
+        preview.translatesAutoresizingMaskIntoConstraints = false; controls.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            preview.leadingAnchor.constraint(equalTo: root.leadingAnchor), preview.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            preview.topAnchor.constraint(equalTo: root.topAnchor), preview.bottomAnchor.constraint(equalTo: controls.topAnchor),
+            controls.leadingAnchor.constraint(equalTo: root.leadingAnchor), controls.trailingAnchor.constraint(equalTo: root.trailingAnchor), controls.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            devices.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
+            videoPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190), audioPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190),
+            status.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32)
+        ])
+        window.center(); window.makeKeyAndOrderFront(nil)
+    }
+
+    func requestPermissions() {
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] videoAllowed in
+            AVCaptureDevice.requestAccess(for: .audio) { audioAllowed in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.permissionGranted = videoAllowed
+                    self.refreshDevices()
+                    if !videoAllowed {
+                        self.status.stringValue = "Camera access is required. Enable USB3 Viewer in System Settings → Privacy & Security → Camera, then relaunch."
+                    } else {
+                        self.startCapture()
+                        if !audioAllowed { self.saveStatus.stringValue = "Enable Microphone access in System Settings for sound." }
+                    }
+                }
+            }
+        }
+    }
+
+    func devices(for media: AVMediaType) -> [AVCaptureDevice] {
+        AVCaptureDevice.devices(for: media).sorted { $0.localizedName.localizedStandardCompare($1.localizedName) == .orderedAscending }
+    }
+    func refreshDevices() {
+        let oldVideo = videoPicker.selectedItem?.representedObject as? String
+        let oldAudio = audioPicker.selectedItem?.representedObject as? String
+        videoDevices = devices(for: .video); audioDevices = devices(for: .audio)
+        fill(videoPicker, devices: videoDevices, preferred: oldVideo ?? defaults.string(forKey: "videoID"), savedName: defaults.string(forKey: "videoName") ?? "USB3 Video")
+        fill(audioPicker, devices: audioDevices, preferred: oldAudio ?? defaults.string(forKey: "audioID"), savedName: defaults.string(forKey: "audioName") ?? "USB3 Audio")
+        saveStatus.stringValue = defaults.string(forKey: "videoName").map { "Defaults: \($0) + \(defaults.string(forKey: "audioName") ?? "USB3 Audio")" } ?? "Choose inputs, then Save Defaults."
+    }
+    func fill(_ picker: NSPopUpButton, devices: [AVCaptureDevice], preferred: String?, savedName: String) {
+        picker.removeAllItems()
+        for device in devices {
+            picker.addItem(withTitle: device.localizedName)
+            picker.lastItem?.representedObject = device.uniqueID
+        }
+        let selected = devices.first { $0.uniqueID == preferred } ?? devices.first { $0.localizedName.caseInsensitiveCompare(savedName) == .orderedSame }
+            ?? (preferred == nil && savedName.hasPrefix("USB3") ? devices.first { $0.localizedName.lowercased().contains("usb3") } : nil)
+        if let selected, let i = devices.firstIndex(where: { $0.uniqueID == selected.uniqueID }) { picker.selectItem(at: i) }
+        else {
+            picker.insertItem(withTitle: "Waiting for \(savedName)…", at: 0)
+            picker.selectItem(at: 0)
+        }
+    }
+
+    @objc func selectionChanged() {
+        saveStatus.stringValue = "Selection changed — click Save Defaults to remember it."
+        runtimeFailure = false; startCapture()
+    }
+    @objc func saveDefaults() {
+        guard let videoID = videoPicker.selectedItem?.representedObject as? String,
+              let audioID = audioPicker.selectedItem?.representedObject as? String else {
+            saveStatus.stringValue = "Select a connected video device and audio device first."; return
+        }
+        defaults.set(videoID, forKey: "videoID"); defaults.set(audioID, forKey: "audioID")
+        defaults.set(videoPicker.titleOfSelectedItem, forKey: "videoName"); defaults.set(audioPicker.titleOfSelectedItem, forKey: "audioName")
+        saveStatus.stringValue = "Defaults saved — ready for the next launch."
+    }
+
+    func startCapture() {
+        guard permissionGranted else { return }
+        if configuring { pendingConfiguration = true; return }
+        let videoID = videoPicker.selectedItem?.representedObject as? String
+        let audioID = audioPicker.selectedItem?.representedObject as? String
+        let video = videoDevices.first { $0.uniqueID == videoID }
+        let audio = audioDevices.first { $0.uniqueID == audioID }
+        let playbackVolume = muted ? Float(0) : volume
+        configuring = true
+        status.stringValue = "Connecting to capture device…"
+        queue.async { [self] in
+            session.stopRunning()
+            session.beginConfiguration()
+            for input in session.inputs { session.removeInput(input) }
+            for output in session.outputs { session.removeOutput(output) }
+            if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
+            var messages: [String] = []
+            var videoConnected = false
+            var audioConnected = false
+            if let video {
+                do {
+                    let input = try AVCaptureDeviceInput(device: video)
+                    if session.canAddInput(input) { session.addInput(input); videoConnected = true }
+                    else { messages.append("Video input unavailable; close QuickTime’s capture window and Retry.") }
+                } catch { messages.append("Video: \(error.localizedDescription)") }
+            } else { messages.append("Waiting for selected video device.") }
+            if let audio, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+                do {
+                    let input = try AVCaptureDeviceInput(device: audio)
+                    if session.canAddInput(input) {
+                        session.addInput(input)
+                        if session.canAddOutput(audioPreview) {
+                            session.addOutput(audioPreview); audioPreview.volume = playbackVolume; audioConnected = true
+                        } else { messages.append("Audio playback unavailable.") }
+                    } else { messages.append("Audio input unavailable; close other capture windows and Retry.") }
+                } catch { messages.append("Audio: \(error.localizedDescription)") }
+            } else { messages.append("Waiting for selected audio device or Microphone permission.") }
+            session.commitConfiguration()
+            if videoConnected { session.startRunning() }
+            let running = session.isRunning
+            let message = messages.isEmpty ? "Live • \(video?.localizedName ?? "") + \(audio?.localizedName ?? "") • Audio to system output" : messages.joined(separator: " ")
+            DispatchQueue.main.async { [self] in
+                currentVideoID = videoConnected && running ? videoID : nil
+                currentAudioID = audioConnected && running ? audioID : nil
+                configuring = false
+                if pendingConfiguration { pendingConfiguration = false; startCapture(); return }
+                status.stringValue = !running && videoConnected ? "Unable to start. Close QuickTime’s capture window if needed, then click Retry." : message
+            }
+        }
+    }
+    @objc func retry() { runtimeFailure = false; refreshDevices(); startCapture() }
+    @objc func toggleMute() {
+        muted.toggle(); defaults.set(muted, forKey: "muted"); muteButton.title = muted ? "Unmute" : "Mute"; updateVolume()
+    }
+    @objc func volumeChanged(_ sender: NSSlider) { volume = sender.floatValue; defaults.set(volume, forKey: "volume"); updateVolume() }
+    func updateVolume() { let v: Float = muted ? 0 : volume; queue.async { self.audioPreview.volume = v } }
+    @objc func fullScreen() { window.toggleFullScreen(nil) }
+    @objc func about() {
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { session.stopRunning() } }
+}
+
+if CommandLine.arguments.contains("--diagnose") {
+    for media in [AVMediaType.video, .audio] {
+        print("\(media.rawValue) permission: \(AVCaptureDevice.authorizationStatus(for: media).rawValue)")
+        for device in AVCaptureDevice.devices(for: media) { print("\(media.rawValue): \(device.localizedName) [\(device.uniqueID)]") }
+    }
+} else {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.regular)
+    app.run()
+}
