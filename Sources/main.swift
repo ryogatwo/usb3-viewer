@@ -87,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let meterQueue = DispatchQueue(label: "local.usb3viewer.meter-buffers")
     let meters = StereoMeterView(frame: .zero)
     var meterTimer: DispatchSourceTimer?
+    var metersEnabled = true
+    let meterButton = NSButton(title: "Hide Meters", target: nil, action: nil)
     let defaults = UserDefaults.standard
     var window: NSWindow!
     let preview = PreviewView(frame: .zero)
@@ -109,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let muteButton = NSButton(title: "Mute", target: nil, action: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        metersEnabled = defaults.object(forKey: "metersEnabled") as? Bool ?? true
         buildMenus()
         buildWindow()
         preview.preview.session = session
@@ -116,7 +119,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         muted = defaults.bool(forKey: "muted")
         muteButton.title = muted ? "Unmute" : "Mute"
         status.stringValue = "Allow Camera and Microphone access to view your capture device."
-        startMeterPolling()
         requestPermissions()
         for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -159,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
         let root = NSView(); window.contentView = root
-        let controls = NSStackView(); controls.orientation = .vertical; controls.alignment = .leading; controls.spacing = 10
+        let controls = NSStackView(); controls.orientation = .vertical; controls.detachesHiddenViews = true; controls.alignment = .leading; controls.spacing = 10
         controls.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         let devices = NSStackView(); devices.orientation = .horizontal; devices.spacing = 10
         videoPicker.target = self; videoPicker.action = #selector(selectionChanged)
@@ -173,6 +175,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for v in [NSTextField(labelWithString: "Video"), videoPicker, NSTextField(labelWithString: "Audio"), audioPicker, save] { devices.addArrangedSubview(v) }
         let actions = NSStackView(); actions.orientation = .horizontal; actions.spacing = 10
         muteButton.target = self; muteButton.action = #selector(toggleMute); muteButton.bezelStyle = .rounded
+        meterButton.target = self; meterButton.action = #selector(toggleMeters); meterButton.bezelStyle = .rounded
+        meterButton.title = metersEnabled ? "Hide Meters" : "Show Meters"
+        meterButton.toolTip = "Turn input level meters on or off. Hiding meters also stops their processing to save CPU."
+        meters.isHidden = !metersEnabled
         let slider = NSSlider(value: Double(defaults.object(forKey: "volume") as? Float ?? 1), minValue: 0, maxValue: 1, target: self, action: #selector(volumeChanged(_:)))
         slider.widthAnchor.constraint(equalToConstant: 110).isActive = true
         slider.toolTip = "Capture audio playback volume"
@@ -180,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let full = NSButton(title: "Full Screen", target: self, action: #selector(fullScreen))
         saveStatus.textColor = .secondaryLabelColor
         saveStatus.font = .systemFont(ofSize: 11)
-        for v in [muteButton, slider, retry, full, saveStatus] { actions.addArrangedSubview(v) }
+        for v in [muteButton, slider, retry, full, meterButton, saveStatus] { actions.addArrangedSubview(v) }
         status.font = .systemFont(ofSize: 12); status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
         for v in [devices, actions, meters, status] { controls.addArrangedSubview(v) }
@@ -191,7 +197,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             preview.topAnchor.constraint(equalTo: root.topAnchor), preview.bottomAnchor.constraint(equalTo: controls.topAnchor),
             controls.leadingAnchor.constraint(equalTo: root.leadingAnchor), controls.trailingAnchor.constraint(equalTo: root.trailingAnchor), controls.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             meters.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
-            meters.heightAnchor.constraint(equalToConstant: 66),
             devices.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
             videoPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190), audioPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190),
             status.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32)
@@ -199,7 +204,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.center(); window.makeKeyAndOrderFront(nil)
     }
 
+    // Capture session and timer changes run on the serial capture queue.
     func startMeterPolling() {
+        guard meterTimer == nil else { return }
         meterOutput.setSampleBufferDelegate(meterSink, queue: meterQueue)
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(50), leeway: .milliseconds(10))
@@ -210,10 +217,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let readings = channels.prefix(2).map { channel in
                 StereoMeterView.Reading(average: channel.averagePowerLevel, peak: channel.peakHoldLevel)
             }
-            DispatchQueue.main.async { [weak self] in self?.meters.update(readings) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.metersEnabled else { return }
+                self.meters.update(readings)
+            }
         }
         meterTimer = timer
         timer.resume()
+    }
+
+    func stopMeterPolling() {
+        meterTimer?.cancel()
+        meterTimer = nil
+        meterOutput.setSampleBufferDelegate(nil, queue: nil)
+    }
+
+    @objc func toggleMeters() {
+        metersEnabled.toggle()
+        defaults.set(metersEnabled, forKey: "metersEnabled")
+        meters.isHidden = !metersEnabled
+        meters.update([])
+        meterButton.title = metersEnabled ? "Hide Meters" : "Show Meters"
+        let enabled = metersEnabled
+        queue.async { [self] in
+            stopMeterPolling()
+            session.beginConfiguration()
+            if session.outputs.contains(where: { $0 === meterOutput }) { session.removeOutput(meterOutput) }
+            if enabled && session.outputs.contains(where: { $0 === audioPreview }) && session.canAddOutput(meterOutput) {
+                session.addOutput(meterOutput)
+            }
+            session.commitConfiguration()
+            if enabled && session.outputs.contains(where: { $0 === meterOutput }) { startMeterPolling() }
+        }
     }
 
     func requestPermissions() {
@@ -282,9 +317,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let video = videoDevices.first { $0.uniqueID == videoID }
         let audio = audioDevices.first { $0.uniqueID == audioID }
         let playbackVolume = muted ? Float(0) : volume
+        let includeMeters = metersEnabled
         configuring = true
         status.stringValue = "Connecting to capture device…"
         queue.async { [self] in
+            stopMeterPolling()
             session.stopRunning()
             session.beginConfiguration()
             for input in session.inputs { session.removeInput(input) }
@@ -305,8 +342,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     let input = try AVCaptureDeviceInput(device: audio)
                     if session.canAddInput(input) {
                         session.addInput(input)
-                        if session.canAddOutput(meterOutput) { session.addOutput(meterOutput) }
-                        else { messages.append("Input level meters unavailable.") }
+                        if includeMeters {
+                            if session.canAddOutput(meterOutput) { session.addOutput(meterOutput) }
+                            else { messages.append("Input level meters unavailable.") }
+                        }
                         if session.canAddOutput(audioPreview) {
                             session.addOutput(audioPreview); audioPreview.volume = playbackVolume; audioConnected = true
                         } else { messages.append("Audio playback unavailable.") }
@@ -315,6 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else { messages.append("Waiting for selected audio device or Microphone permission.") }
             session.commitConfiguration()
             if videoConnected { session.startRunning() }
+            if includeMeters && session.outputs.contains(where: { $0 === meterOutput }) { startMeterPolling() }
             let running = session.isRunning
             let message = messages.isEmpty ? "Live • \(video?.localizedName ?? "") + \(audio?.localizedName ?? "") • Audio to system output" : messages.joined(separator: " ")
             DispatchQueue.main.async { [self] in
@@ -334,10 +374,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func updateVolume() { let v: Float = muted ? 0 : volume; queue.async { self.audioPreview.volume = v } }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.1.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.2.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); meterTimer?.cancel(); queue.sync { session.stopRunning() } }
+    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning() } }
 }
 
 if CommandLine.arguments.contains("--test-meters") {
