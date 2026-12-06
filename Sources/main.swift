@@ -574,7 +574,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func updateVolume() { let v: Float = muted ? 0 : volume; queue.async { self.audioPreview.volume = v } }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.4.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.4.1", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }

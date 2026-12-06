@@ -22,11 +22,11 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Download and run
 
-Download **USB3-Viewer-v1.4.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.4.1-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 
-The distributed app is locally ad-hoc signed; it is not Apple-notarized. macOS may require you to allow it through System Settings → Privacy & Security when opening a downloaded copy.
+Official releases from version 1.4.1 use Developer ID signing, the hardened runtime, and Apple notarization. The notarization ticket is stapled to the app.
 
 1. Launch **USB3 Viewer** and allow Camera and Microphone access when prompted.
 2. Choose the desired **Video** and **Audio** inputs.
@@ -78,3 +78,16 @@ Version 1.3 selects an explicit native format and its exact fastest supported fr
 On the tested UltraSemi USB3 Video card, a diagnostic capture measured **1920×1080 at 20 fps before** and **60 fps after**, with zero dropped frames in each 181-frame sample after warm-up. This measures frames delivered to the app, not full HDMI-to-display latency. Frame intervals improved from 50 ms to about 16.7 ms; source cadence, USB buffering, macOS audio monitoring, and display scan-out still contribute delay. Higher frame rates can use more CPU and USB bandwidth.
 
 For developer verification, launch the executable with `--capture-stats /absolute/path/stats.json` to sample frame delivery. This temporarily adds a diagnostic video output; it is absent during normal launches. `--test-preview-policy` and `--test-meters` run the small policy checks without opening the viewer.
+
+## Signing and notarization
+
+Local development builds use an ad-hoc signature by default. To make a distribution build with an installed Developer ID Application certificate:
+
+```sh
+SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./build.sh
+NOTARY_PROFILE="your-existing-keychain-profile" ./notarize.sh "$PWD/USB3 Viewer.app"
+```
+
+The signing step enables the hardened runtime and grants only the camera and audio-input entitlements needed by the capture viewer. The notarization script uses credentials stored in macOS Keychain, waits for Apple acceptance, staples the ticket, validates the signature and Gatekeeper assessment, and creates the final ZIP and SHA-256 checksum in `dist/`. Certificates, private keys, and notarization credentials are not stored in this repository.
+
+Apple’s [notarization workflow](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) describes the signing and submission requirements.

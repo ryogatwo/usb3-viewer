@@ -14,8 +14,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>USB3 Viewer</string>
 <key>CFBundleDisplayName</key><string>USB3 Viewer</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.4.0</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>1.4.1</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSCameraUsageDescription</key><string>Display live video from your selected USB capture device.</string>
@@ -27,5 +27,11 @@ if [[ ! -f Assets/USB3Viewer.icns || Assets/USB3Viewer.png -nt Assets/USB3Viewer
     ./build-icon.sh
 fi
 cp Assets/USB3Viewer.icns "$APP/Contents/Resources/USB3Viewer.icns"
-codesign --force --sign - --identifier local.james.usb3viewer "$APP"
+IDENTITY="${SIGNING_IDENTITY:--}"
+if [[ "$IDENTITY" == "-" ]]; then
+    codesign --force --sign - --identifier local.james.usb3viewer "$APP"
+else
+    codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements entitlements.plist --identifier local.james.usb3viewer "$APP"
+fi
+codesign --verify --deep --strict "$APP"
 print "Built: $APP"
