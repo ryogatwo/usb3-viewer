@@ -8,7 +8,8 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Features
 
-- Live video preview and audio monitoring through the Mac’s system audio output.
+- Direct native video preview and audio monitoring through the Mac’s system audio output.
+- Explicit fast capture mode: highest supported frame rate within 1080p, preferring native YUV formats. The tested USB3 card runs at 1080p60.
 - Saved video and audio input selections, including USB3 Video and USB3 Digital Audio capture devices.
 - Automatic USB3 input selection on first launch when available.
 - Separate left/right input audio meters with dBFS readings, colored level bars, and held peak markers.
@@ -20,7 +21,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Download and run
 
-Download **USB3-Viewer-v1.2.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.3.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 
@@ -66,3 +67,11 @@ The build script compiles the Apple Silicon executable, packages all macOS icon 
 Camera permission is used for the selected video input. Microphone permission is used for the selected audio input. Device preferences are stored locally with macOS UserDefaults; they are not included in this repository or the app download. The app previews media and does not save audio or video files.
 
 Latency depends on the capture hardware and signal format. This is a live capture viewer; it does not include QuickTime’s recording, editing, or media-file playback features.
+
+## Capture performance
+
+Version 1.3 selects an explicit native format and its exact fastest supported frame duration instead of relying on the general-purpose high-quality preset. The selection favors frame rate within resolutions up to 1920×1080, then native YUV and resolution; if a device has no such modes, it uses its available modes. Video continues directly through AVFoundation’s preview layer without an app-maintained video frame queue. Capture configuration uses a user-initiated queue, live viewing prevents App Nap, and pending meter UI updates are bounded to one. Unrelated capture-device connections no longer restart the current feed.
+
+On the tested UltraSemi USB3 Video card, a diagnostic capture measured **1920×1080 at 20 fps before** and **60 fps after**, with zero dropped frames in each 181-frame sample after warm-up. This measures frames delivered to the app, not full HDMI-to-display latency. Frame intervals improved from 50 ms to about 16.7 ms; source cadence, USB buffering, macOS audio monitoring, and display scan-out still contribute delay. Higher frame rates can use more CPU and USB bandwidth.
+
+For developer verification, launch the executable with `--capture-stats /absolute/path/stats.json` to sample frame delivery. This temporarily adds a diagnostic video output; it is absent during normal launches. `--test-preview-policy` and `--test-meters` run the small policy checks without opening the viewer.

@@ -11,7 +11,13 @@ final class PreviewView: NSView {
         layer?.addSublayer(preview)
     }
     required init?(coder: NSCoder) { fatalError() }
-    override func layout() { super.layout(); preview.frame = bounds }
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        preview.frame = bounds
+        CATransaction.commit()
+    }
 }
 
 // Input meters are independent of playback volume and mute.
@@ -78,14 +84,56 @@ final class MeterAudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {}
 }
 
+struct PreviewModeRank {
+    let fps: Double
+    let pixels: Int64
+    let nativeYUV: Bool
+    var biPlanar: Bool = false
+    func preferred(over other: Self) -> Bool {
+        if abs(fps - other.fps) > 0.1 { return fps > other.fps }
+        if nativeYUV != other.nativeYUV { return nativeYUV }
+        if pixels != other.pixels { return pixels > other.pixels }
+        return biPlanar && !other.biPlanar
+    }
+}
+
+final class CaptureStats: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    let destination: String
+    var warmup = 30
+    var count = 0
+    var firstPTS = 0.0
+    var firstWall = 0.0
+    var dropped = 0
+    init(destination: String) { self.destination = destination }
+    func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) { dropped += 1 }
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard count < 181 else { return }
+        if warmup > 0 { warmup -= 1; return }
+        let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        let wall = ProcessInfo.processInfo.systemUptime
+        if count == 0 { firstPTS = pts; firstWall = wall }
+        count += 1
+        if count == 181 {
+            let dims = CMSampleBufferGetFormatDescription(sampleBuffer).map { CMVideoFormatDescriptionGetDimensions($0) }
+            let record: [String: Any] = ["frames": count, "timestampFPS": 180 / (pts - firstPTS), "deliveredFPS": 180 / (wall - firstWall), "dropped": dropped, "width": dims?.width ?? 0, "height": dims?.height ?? 0]
+            if let data = try? JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys]) { try? data.write(to: URL(fileURLWithPath: destination)) }
+        }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let session = AVCaptureSession()
-    let queue = DispatchQueue(label: "local.usb3viewer.capture")
+    let statsOutput = AVCaptureVideoDataOutput()
+    var statsSink: CaptureStats?
+    let statsQueue = DispatchQueue(label: "local.usb3viewer.capture-stats", qos: .userInitiated)
+    let queue = DispatchQueue(label: "local.usb3viewer.capture", qos: .userInitiated)
     let audioPreview = AVCaptureAudioPreviewOutput()
     let meterOutput = AVCaptureAudioDataOutput()
     let meterSink = MeterAudioSink()
-    let meterQueue = DispatchQueue(label: "local.usb3viewer.meter-buffers")
+    let meterQueue = DispatchQueue(label: "local.usb3viewer.meter-buffers", qos: .utility)
     let meters = StereoMeterView(frame: .zero)
+    let meterUIReady = DispatchSemaphore(value: 1)
+    var captureActivity: NSObjectProtocol?
     var meterTimer: DispatchSourceTimer?
     var metersEnabled = true
     let meterButton = NSButton(title: "Hide Meters", target: nil, action: nil)
@@ -112,9 +160,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         metersEnabled = defaults.object(forKey: "metersEnabled") as? Bool ?? true
+        if let index = CommandLine.arguments.firstIndex(of: "--capture-stats"), CommandLine.arguments.indices.contains(index + 1) {
+            statsSink = CaptureStats(destination: CommandLine.arguments[index + 1])
+            statsOutput.alwaysDiscardsLateVideoFrames = true
+            statsOutput.setSampleBufferDelegate(statsSink, queue: statsQueue)
+        }
         buildMenus()
         buildWindow()
         preview.preview.session = session
+        captureActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep], reason: "Live USB capture preview")
         volume = defaults.object(forKey: "volume") as? Float ?? 1
         muted = defaults.bool(forKey: "muted")
         muteButton.title = muted ? "Unmute" : "Mute"
@@ -122,7 +176,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         requestPermissions()
         for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.refreshDevices(); self?.startCapture()
+                guard let self else { return }
+                self.refreshDevices()
+                let videoID = self.videoPicker.selectedItem?.representedObject as? String
+                let audioID = self.audioPicker.selectedItem?.representedObject as? String
+                // Unrelated device changes should not interrupt a live feed.
+                if videoID != self.currentVideoID || audioID != self.currentAudioID {
+                    self.startCapture()
+                }
             })
         }
         observers.append(NotificationCenter.default.addObserver(forName: .AVCaptureSessionRuntimeError, object: session, queue: .main) { [weak self] note in
@@ -212,13 +273,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         timer.schedule(deadline: .now(), repeating: .milliseconds(50), leeway: .milliseconds(10))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
+            guard self.meterUIReady.wait(timeout: .now()) == .success else { return }
             let channels = self.session.isRunning
                 ? self.meterOutput.connection(with: .audio)?.audioChannels ?? [] : []
             let readings = channels.prefix(2).map { channel in
                 StereoMeterView.Reading(average: channel.averagePowerLevel, peak: channel.peakHoldLevel)
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.metersEnabled else { return }
+                guard let self else { return }
+                defer { self.meterUIReady.signal() }
+                guard self.metersEnabled else { return }
                 self.meters.update(readings)
             }
         }
@@ -246,7 +310,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if enabled && session.outputs.contains(where: { $0 === audioPreview }) && session.canAddOutput(meterOutput) {
                 session.addOutput(meterOutput)
             }
+            var lockedVideo: AVCaptureDevice?
+            if let device = session.inputs.compactMap({ ($0 as? AVCaptureDeviceInput)?.device }).first(where: { $0.hasMediaType(.video) }) {
+                if (try? lockFastVideo(device)) != nil { lockedVideo = device }
+            }
             session.commitConfiguration()
+            lockedVideo?.unlockForConfiguration()
             if enabled && session.outputs.contains(where: { $0 === meterOutput }) { startMeterPolling() }
         }
     }
@@ -309,6 +378,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         saveStatus.stringValue = "Defaults saved — ready for the next launch."
     }
 
+    // Keep the hardware lock through commit/start on macOS so .high cannot
+    // immediately renegotiate the explicit format and frame duration.
+    func lockFastVideo(_ device: AVCaptureDevice) throws -> String? {
+        var choices: [(AVCaptureDevice.Format, AVFrameRateRange, PreviewModeRank)] = []
+        for format in device.formats {
+            let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            let subtype = CMFormatDescriptionGetMediaSubType(format.formatDescription)
+            let yuv = [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVPixelFormatType_422YpCbCr8, kCVPixelFormatType_422YpCbCr8_yuvs].contains(subtype)
+            for range in format.videoSupportedFrameRateRanges where range.maxFrameRate.isFinite && range.maxFrameRate > 0 {
+                choices.append((format, range, PreviewModeRank(fps: range.maxFrameRate, pixels: Int64(size.width) * Int64(size.height), nativeYUV: yuv, biPlanar: [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange].contains(subtype))))
+            }
+        }
+        // Avoid unnecessary 4K bandwidth and scaling for this live viewer.
+        let hd = choices.filter {
+            let size = CMVideoFormatDescriptionGetDimensions($0.0.formatDescription)
+            return size.width <= 1920 && size.height <= 1080
+        }
+        let pool = hd.isEmpty ? choices : hd
+        guard let best = pool.reduce(nil as (AVCaptureDevice.Format, AVFrameRateRange, PreviewModeRank)?, { current, candidate in
+            guard let current else { return candidate }
+            return candidate.2.preferred(over: current.2) ? candidate : current
+        }) else { return nil }
+        try device.lockForConfiguration()
+        device.activeFormat = best.0
+        // Use the device's exact supported rational duration, not a rounded 1/60.
+        device.activeVideoMinFrameDuration = best.1.minFrameDuration
+        device.activeVideoMaxFrameDuration = best.1.minFrameDuration
+        let size = CMVideoFormatDescriptionGetDimensions(best.0.formatDescription)
+        return "\(size.width)×\(size.height) @ \(String(format: "%.0f", best.2.fps)) fps"
+    }
+
     func startCapture() {
         guard permissionGranted else { return }
         if configuring { pendingConfiguration = true; return }
@@ -328,6 +428,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             for output in session.outputs { session.removeOutput(output) }
             if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
             var messages: [String] = []
+            var lockedVideo: AVCaptureDevice?
+            var modeDescription = ""
             var videoConnected = false
             var audioConnected = false
             if let video {
@@ -352,11 +454,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     } else { messages.append("Audio input unavailable; close other capture windows and Retry.") }
                 } catch { messages.append("Audio: \(error.localizedDescription)") }
             } else { messages.append("Waiting for selected audio device or Microphone permission.") }
+            if statsSink != nil && session.canAddOutput(statsOutput) { session.addOutput(statsOutput) }
+            if videoConnected, let video {
+                do {
+                    if let mode = try lockFastVideo(video) { lockedVideo = video; modeDescription = mode }
+                } catch { messages.append("Fast capture mode unavailable: \(error.localizedDescription)") }
+            }
             session.commitConfiguration()
             if videoConnected { session.startRunning() }
+            lockedVideo?.unlockForConfiguration()
             if includeMeters && session.outputs.contains(where: { $0 === meterOutput }) { startMeterPolling() }
             let running = session.isRunning
-            let message = messages.isEmpty ? "Live • \(video?.localizedName ?? "") + \(audio?.localizedName ?? "") • Audio to system output" : messages.joined(separator: " ")
+            let message = messages.isEmpty ? "Live • \(video?.localizedName ?? "") + \(audio?.localizedName ?? "") • \(modeDescription) • Audio to system output" : messages.joined(separator: " ")
             DispatchQueue.main.async { [self] in
                 currentVideoID = videoConnected && running ? videoID : nil
                 currentAudioID = audioConnected && running ? audioID : nil
@@ -374,13 +483,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func updateVolume() { let v: Float = muted ? 0 : volume; queue.async { self.audioPreview.volume = v } }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.2.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.3.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning() } }
+    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
 }
 
-if CommandLine.arguments.contains("--test-meters") {
+if CommandLine.arguments.contains("--test-preview-policy") {
+    let hd60 = PreviewModeRank(fps: 60.00024, pixels: 1920 * 1080, nativeYUV: true)
+    precondition(hd60.preferred(over: PreviewModeRank(fps: 30, pixels: 3840 * 2160, nativeYUV: true)))
+    precondition(hd60.preferred(over: PreviewModeRank(fps: 60, pixels: 1920 * 1080, nativeYUV: false)))
+    precondition(hd60.preferred(over: PreviewModeRank(fps: 60, pixels: 1280 * 720, nativeYUV: true)))
+    precondition(PreviewModeRank(fps: 120, pixels: 1280 * 720, nativeYUV: true).preferred(over: hd60))
+    print("Passed 4 preview policy checks: frame rate, native format, resolution, and high-frame-rate preference.")
+} else if CommandLine.arguments.contains("--test-meters") {
     let samples: [(Float, CGFloat)] = [(-160, 0), (-60, 0), (-30, 0.5), (0, 1), (6, 1), (.nan, 0), (-.infinity, 0)]
     for (input, expected) in samples {
         precondition(StereoMeterView.Reading.position(input) == expected, "Incorrect dBFS meter position")
