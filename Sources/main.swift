@@ -40,6 +40,10 @@ final class StereoMeterView: NSView {
         setAccessibilityRole(.levelIndicator)
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
     func update(_ values: [Reading]) {
         readings = Array(values.prefix(2))
         let labels = ["Left", "Right"]
@@ -173,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let audioPicker = NSPopUpButton()
     let fpsPicker = NSPopUpButton()
     var selectedFPS: Double?
+    let appearancePicker = NSPopUpButton()
     let status = NSTextField(labelWithString: "Starting…")
     let saveStatus = NSTextField(labelWithString: "")
     var videoDevices: [AVCaptureDevice] = []
@@ -196,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             statsOutput.alwaysDiscardsLateVideoFrames = true
             statsOutput.setSampleBufferDelegate(statsSink, queue: statsQueue)
         }
+        applyAppearance()
         buildMenus()
         buildWindow()
         preview.preview.session = session
@@ -281,12 +287,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         slider.toolTip = "Capture audio playback volume"
         let retry = NSButton(title: "Retry", target: self, action: #selector(self.retry))
         let full = NSButton(title: "Full Screen", target: self, action: #selector(fullScreen))
+        appearancePicker.target = self
+        appearancePicker.action = #selector(appearanceChanged)
+        appearancePicker.toolTip = "Choose Light, Dark, or automatically match your Mac. Saved immediately."
+        for (title, value) in [("Match Mac", "system"), ("Light", "light"), ("Dark", "dark")] {
+            appearancePicker.addItem(withTitle: title)
+            appearancePicker.lastItem?.representedObject = value
+        }
+        let savedAppearance = defaults.string(forKey: "appearanceMode") ?? "system"
+        appearancePicker.selectItem(at: ["system", "light", "dark"].firstIndex(of: savedAppearance) ?? 0)
+        appearancePicker.widthAnchor.constraint(equalToConstant: 140).isActive = true
         saveStatus.textColor = .secondaryLabelColor
         saveStatus.font = .systemFont(ofSize: 11)
-        for v in [muteButton, slider, retry, full, meterButton, saveStatus] { actions.addArrangedSubview(v) }
+        for v in [muteButton, slider, retry, full, meterButton, NSTextField(labelWithString: "Appearance"), appearancePicker] { actions.addArrangedSubview(v) }
         status.font = .systemFont(ofSize: 12); status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
-        for v in [devices, actions, meters, status] { controls.addArrangedSubview(v) }
+        for v in [devices, actions, meters, saveStatus, status] { controls.addArrangedSubview(v) }
         root.addSubview(preview); root.addSubview(controls)
         preview.translatesAutoresizingMaskIntoConstraints = false; controls.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -299,6 +315,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             status.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32)
         ])
         window.center(); window.makeKeyAndOrderFront(nil)
+    }
+
+    func applyAppearance() {
+        switch defaults.string(forKey: "appearanceMode") {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil // Inherit macOS appearance, including automatic changes.
+        }
+        meters.needsDisplay = true
+    }
+
+    @objc func appearanceChanged() {
+        defaults.set(appearancePicker.selectedItem?.representedObject as? String ?? "system", forKey: "appearanceMode")
+        applyAppearance()
     }
 
     // Capture session and timer changes run on the serial capture queue.
@@ -574,7 +604,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func updateVolume() { let v: Float = muted ? 0 : volume; queue.async { self.audioPreview.volume = v } }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.4.1", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.5.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }

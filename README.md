@@ -22,7 +22,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Download and run
 
-Download **USB3-Viewer-v1.4.1-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.5.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 
@@ -37,6 +37,8 @@ Choose **FPS** to apply a supported capture rate immediately; this choice is sav
 The capture feed starts automatically. Audio plays through your current macOS output device. If QuickTime or another app holds the capture device and the feed fails, close its capture window, then click **Retry**.
 
 The meters show input levels before playback volume and mute, on a −60 to 0 dBFS scale. Yellow starts at −12 dBFS and red at −3 dBFS. A white marker shows the held peak. A missing channel displays a dash, so mono devices do not appear to supply stereo.
+
+Choose **Appearance → Light, Dark, or Match Mac** in the controls below the video. Match Mac follows macOS appearance changes automatically. Your choice is saved immediately and restored on launch.
 
 ## Controls
 
