@@ -326,6 +326,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         compressorRow.orientation = .horizontal; compressorRow.spacing = 20
         compressorToggle.target = self; compressorToggle.action = #selector(compressorToggled)
         compressorToggle.toolTip = "Compress playback audio. Off uses the original direct audio preview."
+        compressorToggle.widthAnchor.constraint(equalToConstant: 100).isActive = true
+        // Keep the row compact: 100 + three 214-point pairs + three 20-point gaps.
+        compressorRow.widthAnchor.constraint(equalToConstant: 802).isActive = true
         compressorRow.addArrangedSubview(compressorToggle)
         for (slider, label, minimum, maximum, value, help) in [
             (thresholdSlider, thresholdLabel, -36.0, 0.0, Double(compressorSettings.threshold), "Threshold: audio above this level is reduced."),
@@ -342,6 +345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             pair.orientation = .horizontal
             pair.alignment = .centerY
             pair.spacing = 4
+            pair.widthAnchor.constraint(equalToConstant: 214).isActive = true
             compressorRow.addArrangedSubview(pair)
         }
         updateCompressorControls()
