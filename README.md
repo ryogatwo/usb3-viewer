@@ -15,6 +15,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 - Automatic USB3 input selection on first launch when available.
 - Separate left/right input audio meters with dBFS readings, colored level bars, and held peak markers.
 - Volume and mute controls that persist between launches.
+- Optional stereo-linked audio compressor with saved threshold, ratio, and makeup-gain controls.
 - Full-screen viewing and a Retry button for reconnecting.
 - Hide Meters / Show Meters button; hiding meters stops their processing and remembers your preference.
 - Waits for a saved device instead of silently switching to a different camera or microphone.
@@ -22,7 +23,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Download and run
 
-Download **USB3-Viewer-v1.5.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.6.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 
@@ -39,6 +40,18 @@ The capture feed starts automatically. Audio plays through your current macOS ou
 The meters show input levels before playback volume and mute, on a −60 to 0 dBFS scale. Yellow starts at −12 dBFS and red at −3 dBFS. A white marker shows the held peak. A missing channel displays a dash, so mono devices do not appear to supply stereo.
 
 Choose **Appearance → Light, Dark, or Match Mac** in the controls below the video. Match Mac follows macOS appearance changes automatically. Your choice is saved immediately and restored on launch.
+
+## Audio compressor
+
+Check **Compressor** to reduce loud playback peaks. Its controls apply immediately:
+
+- **Threshold:** −36 to 0 dB; levels above the threshold receive compression.
+- **Ratio:** 1:1 to 10:1; higher values compress loud signals more strongly.
+- **Makeup:** 0 to +12 dB; raises playback level after compression.
+
+The initial settings are −18 dB threshold, 4:1 ratio, and 0 dB makeup, with compression off. On/off and adjustment settings are saved automatically. Left and right channels share gain reduction to preserve the stereo image. Attack is 5 ms, release is 100 ms, and the soft knee is 6 dB. Processed output is capped below full scale. Meters continue to show the original input levels.
+
+Off uses the existing direct macOS audio preview path. On routes captured PCM through a software compressor and AVAudioEngine, with a short bounded playback queue; it can add audio latency and CPU use. The queue is limited to about 40 ms or two capture packets, whichever is larger, to avoid an accumulating backlog. Volume and mute apply to both paths. If the processing engine cannot start or the capture format is unsupported, the app switches compression off and returns to original audio.
 
 ## Controls
 
@@ -63,6 +76,7 @@ open "USB3 Viewer.app"
 The build script compiles the Apple Silicon executable, packages all macOS icon sizes, and signs the app locally. No third-party packages or API keys are required.
 
 - `Sources/main.swift` — app UI and capture session.
+- `Sources/AudioCompressor.swift` — stereo-linked compressor and bounded audio playback path.
 - `build.sh` — app bundle builder.
 - `build-icon.sh` — PNG-to-ICNS packaging.
 - `Assets/` — icon artwork and its generation prompt. Artwork was created with OpenAI’s image generator.
@@ -93,3 +107,5 @@ NOTARY_PROFILE="your-existing-keychain-profile" ./notarize.sh "$PWD/USB3 Viewer.
 The signing step enables the hardened runtime and grants only the camera and audio-input entitlements needed by the capture viewer. The notarization script uses credentials stored in macOS Keychain, waits for Apple acceptance, staples the ticket, validates the signature and Gatekeeper assessment, and creates the final ZIP and SHA-256 checksum in `dist/`. Certificates, private keys, and notarization credentials are not stored in this repository.
 
 Apple’s [notarization workflow](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) describes the signing and submission requirements.
+
+`--test-compressor` checks compression ratio, threshold, stereo balance, attack/release, silence, invalid samples, and the output ceiling without opening the viewer. The optional `--compressor-stats /absolute/path/report.json` records a one-time processing status report during live validation; it does not record audio.

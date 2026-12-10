@@ -83,11 +83,6 @@ final class StereoMeterView: NSView {
     }
 }
 
-final class MeterAudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
-    // AVFoundation maintains per-channel meters; consuming buffers keeps this output active.
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {}
-}
-
 enum CaptureFPS {
     static let common: [Double] = [1, 5, 10, 15, 20, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 90, 100, 119.88, 120, 144, 165, 240]
     static func accepts(_ fps: Double, minimum: Double, maximum: Double) -> Bool {
@@ -162,8 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let queue = DispatchQueue(label: "local.usb3viewer.capture", qos: .userInitiated)
     let audioPreview = AVCaptureAudioPreviewOutput()
     let meterOutput = AVCaptureAudioDataOutput()
-    let meterSink = MeterAudioSink()
-    let meterQueue = DispatchQueue(label: "local.usb3viewer.meter-buffers", qos: .utility)
+    let meterSink = CompressorAudioSink()
     let meters = StereoMeterView(frame: .zero)
     let meterUIReady = DispatchSemaphore(value: 1)
     var captureActivity: NSObjectProtocol?
@@ -192,9 +186,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var currentVideoID: String?
     var currentAudioID: String?
     var runtimeFailure = false
+    var compressorEnabled = false
+    var compressorSettings = CompressorSettings()
+    let compressorToggle = NSButton(checkboxWithTitle: "Compressor", target: nil, action: nil)
+    let thresholdSlider = NSSlider()
+    let ratioSlider = NSSlider()
+    let makeupSlider = NSSlider()
+    let thresholdLabel = NSTextField(labelWithString: "")
+    let ratioLabel = NSTextField(labelWithString: "")
+    let makeupLabel = NSTextField(labelWithString: "")
     let muteButton = NSButton(title: "Mute", target: nil, action: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let index = CommandLine.arguments.firstIndex(of: "--compressor-stats"), CommandLine.arguments.indices.contains(index + 1) {
+            meterSink.diagnosticsURL = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+        }
+        compressorEnabled = defaults.bool(forKey: "compressorEnabled")
+        compressorSettings.threshold = min(0, max(-36, defaults.object(forKey: "compressorThreshold") as? Float ?? -18))
+        compressorSettings.ratio = min(10, max(1, defaults.object(forKey: "compressorRatio") as? Float ?? 4))
+        compressorSettings.makeup = min(12, max(0, defaults.object(forKey: "compressorMakeup") as? Float ?? 0))
+        meterOutput.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMIsFloatKey: true, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsNonInterleaved: true]
+        meterOutput.setSampleBufferDelegate(meterSink, queue: meterSink.queue)
+        meterSink.onFailure = { [weak self] message in
+            guard let self, self.compressorEnabled else { return }
+            self.compressorEnabled = false
+            self.defaults.set(false, forKey: "compressorEnabled")
+            self.updateCompressorControls()
+            self.startCapture()
+            self.saveStatus.stringValue = "Compressor unavailable: \(message) Using original audio."
+        }
         metersEnabled = defaults.object(forKey: "metersEnabled") as? Bool ?? true
         if let index = CommandLine.arguments.firstIndex(of: "--capture-stats"), CommandLine.arguments.indices.contains(index + 1) {
             statsSink = CaptureStats(destination: CommandLine.arguments[index + 1])
@@ -302,7 +322,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for v in [muteButton, slider, retry, full, meterButton, NSTextField(labelWithString: "Appearance"), appearancePicker] { actions.addArrangedSubview(v) }
         status.font = .systemFont(ofSize: 12); status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
-        for v in [devices, actions, meters, saveStatus, status] { controls.addArrangedSubview(v) }
+        let compressorRow = NSStackView()
+        compressorRow.orientation = .horizontal; compressorRow.spacing = 10
+        compressorToggle.target = self; compressorToggle.action = #selector(compressorToggled)
+        compressorToggle.toolTip = "Compress playback audio. Off uses the original direct audio preview."
+        compressorRow.addArrangedSubview(compressorToggle)
+        for (slider, label, minimum, maximum, value, help) in [
+            (thresholdSlider, thresholdLabel, -36.0, 0.0, Double(compressorSettings.threshold), "Threshold: audio above this level is reduced."),
+            (ratioSlider, ratioLabel, 1.0, 10.0, Double(compressorSettings.ratio), "Ratio: higher values reduce loud peaks more."),
+            (makeupSlider, makeupLabel, 0.0, 12.0, Double(compressorSettings.makeup), "Makeup gain: restore playback loudness after compression.")
+        ] {
+            slider.minValue = minimum; slider.maxValue = maximum; slider.doubleValue = value
+            slider.target = self; slider.action = #selector(compressorAdjusted); slider.isContinuous = true; slider.toolTip = help
+            slider.widthAnchor.constraint(equalToConstant: 100).isActive = true
+            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            label.widthAnchor.constraint(equalToConstant: 110).isActive = true
+            compressorRow.addArrangedSubview(label); compressorRow.addArrangedSubview(slider)
+        }
+        updateCompressorControls()
+        for v in [devices, actions, compressorRow, meters, saveStatus, status] { controls.addArrangedSubview(v) }
         root.addSubview(preview); root.addSubview(controls)
         preview.translatesAutoresizingMaskIntoConstraints = false; controls.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -315,6 +353,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             status.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32)
         ])
         window.center(); window.makeKeyAndOrderFront(nil)
+    }
+
+    func updateCompressorControls() {
+        compressorToggle.state = compressorEnabled ? .on : .off
+        for slider in [thresholdSlider, ratioSlider, makeupSlider] { slider.isEnabled = compressorEnabled }
+        thresholdLabel.stringValue = String(format: "Threshold %.0f dB", compressorSettings.threshold)
+        ratioLabel.stringValue = String(format: "Ratio %.1f:1", compressorSettings.ratio)
+        makeupLabel.stringValue = String(format: "Makeup +%.0f dB", compressorSettings.makeup)
+    }
+    @objc func compressorToggled() {
+        compressorEnabled = compressorToggle.state == .on
+        defaults.set(compressorEnabled, forKey: "compressorEnabled")
+        updateCompressorControls()
+        startCapture()
+    }
+    @objc func compressorAdjusted() {
+        compressorSettings = CompressorSettings(threshold: thresholdSlider.floatValue, ratio: ratioSlider.floatValue, makeup: makeupSlider.floatValue)
+        defaults.set(compressorSettings.threshold, forKey: "compressorThreshold")
+        defaults.set(compressorSettings.ratio, forKey: "compressorRatio")
+        defaults.set(compressorSettings.makeup, forKey: "compressorMakeup")
+        updateCompressorControls()
+        updateVolume()
     }
 
     func applyAppearance() {
@@ -334,7 +394,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // Capture session and timer changes run on the serial capture queue.
     func startMeterPolling() {
         guard meterTimer == nil else { return }
-        meterOutput.setSampleBufferDelegate(meterSink, queue: meterQueue)
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(50), leeway: .milliseconds(10))
         timer.setEventHandler { [weak self] in
@@ -359,7 +418,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func stopMeterPolling() {
         meterTimer?.cancel()
         meterTimer = nil
-        meterOutput.setSampleBufferDelegate(nil, queue: nil)
     }
 
     @objc func toggleMeters() {
@@ -369,12 +427,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         meters.update([])
         meterButton.title = metersEnabled ? "Hide Meters" : "Show Meters"
         let enabled = metersEnabled
+        let processing = compressorEnabled
         let requestedFPS = selectedFPS
         queue.async { [self] in
             stopMeterPolling()
             session.beginConfiguration()
             if session.outputs.contains(where: { $0 === meterOutput }) { session.removeOutput(meterOutput) }
-            if enabled && session.outputs.contains(where: { $0 === audioPreview }) && session.canAddOutput(meterOutput) {
+            if (enabled || processing) && session.outputs.contains(where: { $0 === audioPreview }) && session.canAddOutput(meterOutput) {
                 session.addOutput(meterOutput)
             }
             var lockedVideo: AVCaptureDevice?
@@ -538,12 +597,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let audio = audioDevices.first { $0.uniqueID == audioID }
         let playbackVolume = muted ? Float(0) : volume
         let includeMeters = metersEnabled
+        let processing = compressorEnabled
+        let settings = compressorSettings
         let requestedFPS = selectedFPS
         configuring = true
         status.stringValue = "Connecting to capture device…"
         queue.async { [self] in
             stopMeterPolling()
             session.stopRunning()
+            meterSink.shutdown()
+            meterSink.configure(enabled: processing, settings: settings, volume: playbackVolume)
             session.beginConfiguration()
             for input in session.inputs { session.removeInput(input) }
             for output in session.outputs { session.removeOutput(output) }
@@ -565,12 +628,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     let input = try AVCaptureDeviceInput(device: audio)
                     if session.canAddInput(input) {
                         session.addInput(input)
-                        if includeMeters {
+                        if includeMeters || processing {
                             if session.canAddOutput(meterOutput) { session.addOutput(meterOutput) }
-                            else { messages.append("Input level meters unavailable.") }
+                            else {
+                                messages.append("Audio processing output unavailable.")
+                                if processing { DispatchQueue.main.async { self.meterSink.onFailure?("The capture device cannot provide an audio processing output.") } }
+                            }
                         }
                         if session.canAddOutput(audioPreview) {
-                            session.addOutput(audioPreview); audioPreview.volume = playbackVolume; audioConnected = true
+                            session.addOutput(audioPreview); audioPreview.volume = processing ? 0 : playbackVolume; audioConnected = true
                         } else { messages.append("Audio playback unavailable.") }
                     } else { messages.append("Audio input unavailable; close other capture windows and Retry.") }
                 } catch { messages.append("Audio: \(error.localizedDescription)") }
@@ -601,16 +667,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         muted.toggle(); defaults.set(muted, forKey: "muted"); muteButton.title = muted ? "Unmute" : "Mute"; updateVolume()
     }
     @objc func volumeChanged(_ sender: NSSlider) { volume = sender.floatValue; defaults.set(volume, forKey: "volume"); updateVolume() }
-    func updateVolume() { let v: Float = muted ? 0 : volume; queue.async { self.audioPreview.volume = v } }
+    func updateVolume() {
+        let v: Float = muted ? 0 : volume
+        let enabled = compressorEnabled
+        let settings = compressorSettings
+        queue.async {
+            self.audioPreview.volume = enabled ? 0 : v
+            self.meterSink.configure(enabled: enabled, settings: settings, volume: v)
+        }
+    }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.5.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.6.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
+    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
 }
 
-if CommandLine.arguments.contains("--test-fps-policy") {
+if CommandLine.arguments.contains("--test-compressor") {
+    testAudioCompressor()
+} else if CommandLine.arguments.contains("--test-fps-policy") {
     precondition(CaptureFPS.menuRates([(30.00003, 30.00003), (60.00024, 60.00024)]) == [60.00024, 30.00003])
     precondition(CaptureFPS.menuRates([(15, 60)]).contains(29.97))
     precondition(!CaptureFPS.menuRates([(15, 30)]).contains(60))

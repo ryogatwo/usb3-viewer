@@ -3,7 +3,7 @@ set -eu
 cd "${0:A:h}"
 APP="${APP_OUTPUT:-$PWD/USB3 Viewer.app}"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" .build/module-cache
-xcrun swiftc -swift-version 5 -O -module-cache-path "$PWD/.build/module-cache" -target arm64-apple-macosx13.0 Sources/main.swift -o "$APP/Contents/MacOS/USB3Viewer" -framework AppKit -framework AVFoundation
+xcrun swiftc -swift-version 5 -O -module-cache-path "$PWD/.build/module-cache" -target arm64-apple-macosx13.0 Sources/AudioCompressor.swift Sources/main.swift -o "$APP/Contents/MacOS/USB3Viewer" -framework AppKit -framework AVFoundation
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -14,8 +14,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>USB3 Viewer</string>
 <key>CFBundleDisplayName</key><string>USB3 Viewer</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.5.0</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>1.6.0</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSCameraUsageDescription</key><string>Display live video from your selected USB capture device.</string>
