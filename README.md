@@ -23,7 +23,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Download and run
 
-Download **USB3-Viewer-v1.6.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.6.1-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 

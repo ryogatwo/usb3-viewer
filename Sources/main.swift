@@ -323,7 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         status.font = .systemFont(ofSize: 12); status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
         let compressorRow = NSStackView()
-        compressorRow.orientation = .horizontal; compressorRow.spacing = 10
+        compressorRow.orientation = .horizontal; compressorRow.spacing = 20
         compressorToggle.target = self; compressorToggle.action = #selector(compressorToggled)
         compressorToggle.toolTip = "Compress playback audio. Off uses the original direct audio preview."
         compressorRow.addArrangedSubview(compressorToggle)
@@ -336,8 +336,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             slider.target = self; slider.action = #selector(compressorAdjusted); slider.isContinuous = true; slider.toolTip = help
             slider.widthAnchor.constraint(equalToConstant: 100).isActive = true
             label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            label.alignment = .right
             label.widthAnchor.constraint(equalToConstant: 110).isActive = true
-            compressorRow.addArrangedSubview(label); compressorRow.addArrangedSubview(slider)
+            let pair = NSStackView(views: [label, slider])
+            pair.orientation = .horizontal
+            pair.alignment = .centerY
+            pair.spacing = 4
+            compressorRow.addArrangedSubview(pair)
         }
         updateCompressorControls()
         for v in [devices, actions, compressorRow, meters, saveStatus, status] { controls.addArrangedSubview(v) }
@@ -678,7 +683,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.6.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.6.1", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
