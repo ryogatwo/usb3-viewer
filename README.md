@@ -23,7 +23,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Download and run
 
-Download **USB3-Viewer-v1.6.1-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.7.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 
@@ -53,10 +53,13 @@ The initial settings are −18 dB threshold, 4:1 ratio, and 0 dB makeup, with co
 
 Off uses the existing direct macOS audio preview path. On routes captured PCM through a software compressor and AVAudioEngine, with a short bounded playback queue; it can add audio latency and CPU use. The queue is limited to about 40 ms or two capture packets, whichever is larger, to avoid an accumulating backlog. Volume and mute apply to both paths. If the processing engine cannot start or the capture format is unsupported, the app switches compression off and returns to original audio.
 
+Click **Hide Controls** to hide the entire bottom panel and give the space to the video. Restore it with the **Show Controls** button over the video, **View → Show Controls**, or **Command-Shift-H**. The panel visibility is remembered between launches. Hiding the panel pauses meter UI updates while capture, audio, and compression continue.
+
 ## Controls
 
 | Action | Shortcut |
 | --- | --- |
+| Show / hide bottom controls | Command-Shift-H |
 | Full screen | Control-Command-F |
 | Mute / unmute | Command-M |
 | Retry capture | Command-R |

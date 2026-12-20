@@ -162,6 +162,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let meterUIReady = DispatchSemaphore(value: 1)
     var captureActivity: NSObjectProtocol?
     var meterTimer: DispatchSourceTimer?
+    var meterDisplayVisible = true // Capture-queue state; hides meter UI work with the panel.
+    var controlsHidden = false
+    let controls = NSStackView()
+    let hideControlsButton = NSButton(title: "Hide Controls", target: nil, action: nil)
+    let showControlsButton = NSButton(title: "Show Controls", target: nil, action: nil)
+    let controlsMenuItem = NSMenuItem(title: "Hide Controls", action: nil, keyEquivalent: "h")
+    var previewToControls: NSLayoutConstraint!
+    var previewToBottom: NSLayoutConstraint!
     var metersEnabled = true
     let meterButton = NSButton(title: "Hide Meters", target: nil, action: nil)
     let defaults = UserDefaults.standard
@@ -198,6 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let muteButton = NSButton(title: "Mute", target: nil, action: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        controlsHidden = defaults.bool(forKey: "controlsHidden")
+        meterDisplayVisible = !controlsHidden
         if let index = CommandLine.arguments.firstIndex(of: "--compressor-stats"), CommandLine.arguments.indices.contains(index + 1) {
             meterSink.diagnosticsURL = URL(fileURLWithPath: CommandLine.arguments[index + 1])
         }
@@ -268,6 +278,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(fullScreen), keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
         viewMenu.addItem(withTitle: "Mute / Unmute", action: #selector(toggleMute), keyEquivalent: "m")
         viewMenu.addItem(withTitle: "Retry Capture", action: #selector(retry), keyEquivalent: "r")
+        viewMenu.addItem(.separator())
+        controlsMenuItem.target = self
+        controlsMenuItem.action = #selector(toggleControls)
+        controlsMenuItem.keyEquivalentModifierMask = [.command, .shift]
+        viewMenu.addItem(controlsMenuItem)
         NSApp.mainMenu = menu
     }
 
@@ -279,7 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
         let root = NSView(); window.contentView = root
-        let controls = NSStackView(); controls.orientation = .vertical; controls.detachesHiddenViews = true; controls.alignment = .leading; controls.spacing = 10
+        controls.orientation = .vertical; controls.detachesHiddenViews = true; controls.alignment = .leading; controls.spacing = 10
         controls.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         let devices = NSStackView(); devices.orientation = .horizontal; devices.spacing = 10
         videoPicker.target = self; videoPicker.action = #selector(selectionChanged)
@@ -319,7 +334,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appearancePicker.widthAnchor.constraint(equalToConstant: 140).isActive = true
         saveStatus.textColor = .secondaryLabelColor
         saveStatus.font = .systemFont(ofSize: 11)
-        for v in [muteButton, slider, retry, full, meterButton, NSTextField(labelWithString: "Appearance"), appearancePicker] { actions.addArrangedSubview(v) }
+        hideControlsButton.target = self; hideControlsButton.action = #selector(toggleControls)
+        hideControlsButton.bezelStyle = .rounded
+        hideControlsButton.toolTip = "Hide the bottom controls (Command-Shift-H). Use View → Show Controls or the button over the video to restore them."
+        for v in [muteButton, slider, retry, full, meterButton, NSTextField(labelWithString: "Appearance"), appearancePicker, hideControlsButton] { actions.addArrangedSubview(v) }
         status.font = .systemFont(ofSize: 12); status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
         let compressorRow = NSStackView()
@@ -351,17 +369,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateCompressorControls()
         for v in [devices, actions, compressorRow, meters, saveStatus, status] { controls.addArrangedSubview(v) }
         root.addSubview(preview); root.addSubview(controls)
+        showControlsButton.target = self; showControlsButton.action = #selector(toggleControls)
+        showControlsButton.bezelStyle = .rounded
+        showControlsButton.toolTip = "Restore the bottom controls (Command-Shift-H)."
+        showControlsButton.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(showControlsButton)
         preview.translatesAutoresizingMaskIntoConstraints = false; controls.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             preview.leadingAnchor.constraint(equalTo: root.leadingAnchor), preview.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            preview.topAnchor.constraint(equalTo: root.topAnchor), preview.bottomAnchor.constraint(equalTo: controls.topAnchor),
+            preview.topAnchor.constraint(equalTo: root.topAnchor),
             controls.leadingAnchor.constraint(equalTo: root.leadingAnchor), controls.trailingAnchor.constraint(equalTo: root.trailingAnchor), controls.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             meters.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
             devices.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
             videoPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190), audioPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190),
-            status.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32)
+            status.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32),
+            showControlsButton.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            showControlsButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16)
         ])
+        previewToControls = preview.bottomAnchor.constraint(equalTo: controls.topAnchor)
+        previewToBottom = preview.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+        updateControlsVisibility()
         window.center(); window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func toggleControls() {
+        controlsHidden.toggle()
+        defaults.set(controlsHidden, forKey: "controlsHidden")
+        updateControlsVisibility()
+    }
+
+    func updateControlsVisibility() {
+        controls.isHidden = controlsHidden
+        showControlsButton.isHidden = !controlsHidden
+        controlsMenuItem.title = controlsHidden ? "Show Controls" : "Hide Controls"
+        NSLayoutConstraint.deactivate([previewToControls, previewToBottom])
+        NSLayoutConstraint.activate([controlsHidden ? previewToBottom! : previewToControls!])
+        window.contentView?.layoutSubtreeIfNeeded()
+        let visible = !controlsHidden
+        let poll = visible && metersEnabled
+        queue.async { [self] in
+            meterDisplayVisible = visible
+            if !poll { stopMeterPolling() }
+            else if session.isRunning && session.outputs.contains(where: { $0 === meterOutput }) { startMeterPolling() }
+        }
     }
 
     func updateCompressorControls() {
@@ -402,7 +452,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // Capture session and timer changes run on the serial capture queue.
     func startMeterPolling() {
-        guard meterTimer == nil else { return }
+        guard meterTimer == nil, meterDisplayVisible else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(50), leeway: .milliseconds(10))
         timer.setEventHandler { [weak self] in
@@ -416,7 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 defer { self.meterUIReady.signal() }
-                guard self.metersEnabled else { return }
+                guard self.metersEnabled, !self.controlsHidden else { return }
                 self.meters.update(readings)
             }
         }
@@ -687,7 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.6.1", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.7.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
