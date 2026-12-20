@@ -73,6 +73,13 @@ final class CompressorAudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferD
         }
     }
 
+    // Read DSP state on its owning queue; the UI never touches the render state.
+    func readGainReduction(_ completion: @escaping (Float) -> Void) {
+        queue.async { [self] in
+            completion(enabled && !failed && engine?.isRunning == true ? dsp.reduction : 0)
+        }
+    }
+
     func shutdown() {
         queue.sync { enabled = false; stop() }
     }

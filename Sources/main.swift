@@ -83,6 +83,45 @@ final class StereoMeterView: NSView {
     }
 }
 
+final class GainReductionMeterView: NSView {
+    private var reduction: Float = 0
+    private var active = false
+    override var intrinsicContentSize: NSSize { NSSize(width: 120, height: 22) }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        toolTip = "Compressor gain reduction before makeup gain. The bar spans 0–36 dB; the number shows the current reduction."
+        setAccessibilityElement(true)
+        setAccessibilityRole(.levelIndicator)
+        setAccessibilityLabel("Compressor gain reduction")
+        update(0, enabled: false)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+    func update(_ value: Float, enabled: Bool) {
+        let next = value.isFinite ? max(0, value) : 0
+        guard active != enabled || abs(next - reduction) >= 0.05 || accessibilityValue() == nil else { return }
+        active = enabled; reduction = next
+        setAccessibilityValue(enabled ? String(format: "%.1f dB reduction", next) : "Off")
+        needsDisplay = true
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium), .foregroundColor: active ? NSColor.labelColor : NSColor.secondaryLabelColor]
+        "GR".draw(at: NSPoint(x: 0, y: 5), withAttributes: attributes)
+        let track = NSRect(x: 20, y: 7, width: 42, height: 8)
+        NSColor.quaternaryLabelColor.setFill()
+        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+        if active && reduction > 0 {
+            NSColor.systemOrange.setFill()
+            NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: track.width * CGFloat(min(1, reduction / 36)), height: track.height), xRadius: 2, yRadius: 2).fill()
+        }
+        let text = active ? (reduction < 0.05 ? "0.0 dB" : String(format: "−%.1f dB", reduction)) : "Off"
+        text.draw(at: NSPoint(x: 68, y: 5), withAttributes: attributes)
+    }
+}
+
 enum CaptureFPS {
     static let common: [Double] = [1, 5, 10, 15, 20, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 90, 100, 119.88, 120, 144, 165, 240]
     static func accepts(_ fps: Double, minimum: Double, maximum: Double) -> Bool {
@@ -203,6 +242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let thresholdLabel = NSTextField(labelWithString: "")
     let ratioLabel = NSTextField(labelWithString: "")
     let makeupLabel = NSTextField(labelWithString: "")
+    let gainReductionMeter = GainReductionMeterView(frame: .zero)
+    var gainReductionTimer: Timer?
+    var gainReductionReadPending = false
     let muteButton = NSButton(title: "Mute", target: nil, action: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -234,6 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         applyAppearance()
         buildMenus()
         buildWindow()
+        startGainReductionMeter()
         preview.preview.session = session
         captureActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep], reason: "Live USB capture preview")
         volume = defaults.object(forKey: "volume") as? Float ?? 1
@@ -341,12 +384,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         status.font = .systemFont(ofSize: 12); status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
         let compressorRow = NSStackView()
-        compressorRow.orientation = .horizontal; compressorRow.spacing = 20
+        compressorRow.orientation = .horizontal; compressorRow.alignment = .centerY; compressorRow.spacing = 12
         compressorToggle.target = self; compressorToggle.action = #selector(compressorToggled)
         compressorToggle.toolTip = "Compress playback audio. Off uses the original direct audio preview."
-        compressorToggle.widthAnchor.constraint(equalToConstant: 100).isActive = true
-        // Keep the row compact: 100 + three 214-point pairs + three 20-point gaps.
-        compressorRow.widthAnchor.constraint(equalToConstant: 802).isActive = true
+        compressorToggle.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        let preferredRowWidth = compressorRow.widthAnchor.constraint(equalToConstant: 906)
+        preferredRowWidth.priority = .defaultHigh
+        preferredRowWidth.isActive = true
         compressorRow.addArrangedSubview(compressorToggle)
         for (slider, label, minimum, maximum, value, help) in [
             (thresholdSlider, thresholdLabel, -36.0, 0.0, Double(compressorSettings.threshold), "Threshold: audio above this level is reduced."),
@@ -355,7 +399,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ] {
             slider.minValue = minimum; slider.maxValue = maximum; slider.doubleValue = value
             slider.target = self; slider.action = #selector(compressorAdjusted); slider.isContinuous = true; slider.toolTip = help
-            slider.widthAnchor.constraint(equalToConstant: 100).isActive = true
+            slider.widthAnchor.constraint(greaterThanOrEqualToConstant: 72).isActive = true
+            slider.widthAnchor.constraint(lessThanOrEqualToConstant: 100).isActive = true
+            let preferredWidth = slider.widthAnchor.constraint(equalToConstant: 100)
+            preferredWidth.priority = .defaultHigh; preferredWidth.isActive = true
             label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
             label.alignment = .right
             label.widthAnchor.constraint(equalToConstant: 110).isActive = true
@@ -363,9 +410,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             pair.orientation = .horizontal
             pair.alignment = .centerY
             pair.spacing = 4
-            pair.widthAnchor.constraint(equalToConstant: 214).isActive = true
+            pair.widthAnchor.constraint(equalTo: slider.widthAnchor, constant: 114).isActive = true
             compressorRow.addArrangedSubview(pair)
         }
+        thresholdSlider.widthAnchor.constraint(equalTo: ratioSlider.widthAnchor).isActive = true
+        thresholdSlider.widthAnchor.constraint(equalTo: makeupSlider.widthAnchor).isActive = true
+        gainReductionMeter.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        gainReductionMeter.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        compressorRow.addArrangedSubview(gainReductionMeter)
         updateCompressorControls()
         for v in [devices, actions, compressorRow, meters, saveStatus, status] { controls.addArrangedSubview(v) }
         root.addSubview(preview); root.addSubview(controls)
@@ -381,6 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             controls.leadingAnchor.constraint(equalTo: root.leadingAnchor), controls.trailingAnchor.constraint(equalTo: root.trailingAnchor), controls.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             meters.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
             devices.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
+            compressorRow.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32),
             videoPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190), audioPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190),
             status.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32),
             showControlsButton.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
@@ -405,6 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSLayoutConstraint.deactivate([previewToControls, previewToBottom])
         NSLayoutConstraint.activate([controlsHidden ? previewToBottom! : previewToControls!])
         window.contentView?.layoutSubtreeIfNeeded()
+        startGainReductionMeter()
         let visible = !controlsHidden
         let poll = visible && metersEnabled
         queue.async { [self] in
@@ -414,8 +468,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    func startGainReductionMeter() {
+        guard compressorEnabled, !controlsHidden else {
+            gainReductionTimer?.invalidate()
+            gainReductionTimer = nil
+            return
+        }
+        guard gainReductionTimer == nil else { return }
+        gainReductionTimer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self, self.compressorEnabled, !self.controlsHidden, !self.gainReductionReadPending else { return }
+            self.gainReductionReadPending = true
+            self.meterSink.readGainReduction { [weak self] value in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.gainReductionReadPending = false
+                    guard self.compressorEnabled, !self.controlsHidden else { return }
+                    self.gainReductionMeter.update(value, enabled: true)
+                }
+            }
+        }
+        if let gainReductionTimer { RunLoop.main.add(gainReductionTimer, forMode: .common) }
+    }
+
     func updateCompressorControls() {
         compressorToggle.state = compressorEnabled ? .on : .off
+        if !compressorEnabled { gainReductionMeter.update(0, enabled: false) }
+        startGainReductionMeter()
         for slider in [thresholdSlider, ratioSlider, makeupSlider] { slider.isEnabled = compressorEnabled }
         thresholdLabel.stringValue = String(format: "Threshold %.0f dB", compressorSettings.threshold)
         ratioLabel.stringValue = String(format: "Ratio %.1f:1", compressorSettings.ratio)
@@ -737,10 +815,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.7.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.8.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
+    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); gainReductionTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
 }
 
 if CommandLine.arguments.contains("--test-compressor") {

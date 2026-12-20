@@ -23,7 +23,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Download and run
 
-Download **USB3-Viewer-v1.7.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.8.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 
@@ -48,6 +48,8 @@ Check **Compressor** to reduce loud playback peaks. Its controls apply immediate
 - **Threshold:** −36 to 0 dB; levels above the threshold receive compression.
 - **Ratio:** 1:1 to 10:1; higher values compress loud signals more strongly.
 - **Makeup:** 0 to +12 dB; raises playback level after compression.
+
+A compact **GR** meter on the same row shows the compressor’s actual gain reduction before makeup gain. Its bar spans 0–36 dB; the numeric reading shows the reduction in dB. It reads Off when compression is bypassed and pauses updates when the bottom panel is hidden.
 
 The initial settings are −18 dB threshold, 4:1 ratio, and 0 dB makeup, with compression off. On/off and adjustment settings are saved automatically. Left and right channels share gain reduction to preserve the stereo image. Attack is 5 ms, release is 100 ms, and the soft knee is 6 dB. Processed output is capped below full scale. Meters continue to show the original input levels.
 
