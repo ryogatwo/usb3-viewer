@@ -13,7 +13,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 - Explicit fast capture mode: highest supported frame rate within 1080p, preferring native YUV formats. The tested USB3 card runs at 1080p60.
 - Saved video and audio input selections, including USB3 Video and USB3 Digital Audio capture devices.
 - Automatic USB3 input selection on first launch when available.
-- Separate left/right input audio meters with dBFS readings, colored level bars, and held peak markers.
+- Side-by-side input and output stereo meters with dBFS readings, colored level bars, and held peak markers.
 - Volume and mute controls that persist between launches.
 - Optional stereo-linked audio compressor with saved threshold, ratio, and makeup-gain controls.
 - Full-screen viewing and a Retry button for reconnecting.
@@ -23,7 +23,7 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 
 ## Download and run
 
-Download **USB3-Viewer-v1.8.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.9.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 
@@ -37,7 +37,7 @@ Choose **FPS** to apply a supported capture rate immediately; this choice is sav
 
 The capture feed starts automatically. Audio plays through your current macOS output device. If QuickTime or another app holds the capture device and the feed fails, close its capture window, then click **Retry**.
 
-The meters show input levels before playback volume and mute, on a −60 to 0 dBFS scale. Yellow starts at −12 dBFS and red at −3 dBFS. A white marker shows the held peak. A missing channel displays a dash, so mono devices do not appear to supply stereo.
+The compact bottom panel groups video, FPS, appearance, audio, playback, and compressor controls above side-by-side stereo meters. INPUT shows levels before processing; OUTPUT shows levels after compression, makeup gain, viewer volume, and mute, before macOS system volume. Both use a −60 to 0 dBFS scale. With compression bypassed, output readings are derived from input levels and viewer volume. Yellow starts at −12 dBFS and red at −3 dBFS. A white marker shows the held peak. A missing channel displays a dash, so mono devices do not appear to supply stereo.
 
 Choose **Appearance → Light, Dark, or Match Mac** in the controls below the video. Match Mac follows macOS appearance changes automatically. Your choice is saved immediately and restored on launch.
 
@@ -51,7 +51,7 @@ Check **Compressor** to reduce loud playback peaks. Its controls apply immediate
 
 A compact **GR** meter on the same row shows the compressor’s actual gain reduction before makeup gain. Its bar spans 0–36 dB; the numeric reading shows the reduction in dB. It reads Off when compression is bypassed and pauses updates when the bottom panel is hidden.
 
-The initial settings are −18 dB threshold, 4:1 ratio, and 0 dB makeup, with compression off. On/off and adjustment settings are saved automatically. Left and right channels share gain reduction to preserve the stereo image. Attack is 5 ms, release is 100 ms, and the soft knee is 6 dB. Processed output is capped below full scale. Meters continue to show the original input levels.
+The initial settings are −18 dB threshold, 4:1 ratio, and 0 dB makeup, with compression off. On/off and adjustment settings are saved automatically. Left and right channels share gain reduction to preserve the stereo image. Attack is 5 ms, release is 100 ms, and the soft knee is 6 dB. Processed output is capped below full scale. INPUT continues to show the original signal; OUTPUT shows processed playback levels.
 
 Off uses the existing direct macOS audio preview path. On routes captured PCM through a software compressor and AVAudioEngine, with a short bounded playback queue; it can add audio latency and CPU use. The queue is limited to about 40 ms or two capture packets, whichever is larger, to avoid an accumulating backlog. Volume and mute apply to both paths. If the processing engine cannot start or the capture format is unsupported, the app switches compression off and returns to original audio.
 
@@ -113,4 +113,4 @@ The signing step enables the hardened runtime and grants only the camera and aud
 
 Apple’s [notarization workflow](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) describes the signing and submission requirements.
 
-`--test-compressor` checks compression ratio, threshold, stereo balance, attack/release, silence, invalid samples, and the output ceiling without opening the viewer. The optional `--compressor-stats /absolute/path/report.json` records a one-time processing status report during live validation; it does not record audio.
+`--test-compressor` checks compression ratio, threshold, stereo balance, attack/release, silence, invalid samples, and the output ceiling, and output metering including volume and mute without opening the viewer. The optional `--compressor-stats /absolute/path/report.json` records a one-time processing status report during live validation; it does not record audio.

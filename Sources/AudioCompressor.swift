@@ -1,5 +1,33 @@
 import AVFoundation
 
+struct AudioLevel {
+    var average: Float
+    var peak: Float
+    func applying(volume: Float) -> Self {
+        guard volume.isFinite && volume > 0 else { return Self(average: -160, peak: -160) }
+        let gain = 20 * log10(volume)
+        return Self(average: max(-160, average + gain), peak: max(-160, peak + gain))
+    }
+    static func measure(_ buffer: AVAudioPCMBuffer, previous: [Self] = []) -> [Self] {
+        guard let data = buffer.floatChannelData, buffer.frameLength > 0 else { return [] }
+        let count = Int(buffer.frameLength)
+        let decay = Float(Double(count) / buffer.format.sampleRate) * 18
+        return (0..<Int(buffer.format.channelCount)).map { channel in
+            var squares: Double = 0
+            var peak: Float = 0
+            for frame in 0..<count {
+                let sample = data[channel][frame].isFinite ? data[channel][frame] : 0
+                squares += Double(sample) * Double(sample)
+                peak = max(peak, abs(sample))
+            }
+            let average = Float(10 * log10(max(1e-16, squares / Double(count))))
+            let instantaneousPeak = 20 * log10(max(1e-8, peak))
+            let held = channel < previous.count ? previous[channel].peak - decay : -160
+            return Self(average: average, peak: max(instantaneousPeak, held))
+        }
+    }
+}
+
 struct CompressorSettings {
     var threshold: Float = -18
     var ratio: Float = 4
@@ -58,6 +86,8 @@ final class CompressorAudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferD
     private var generation = 0
     private var dsp = StereoCompressorDSP()
     private var failed = false
+    private var outputMetering = false
+    private var outputLevels: [AudioLevel] = []
     var diagnosticsURL: URL?
     private var diagnosticBuffers = 0
     var onFailure: ((String) -> Void)?
@@ -70,6 +100,19 @@ final class CompressorAudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferD
             failed = false
             if !enabled { stop() }
             engine?.mainMixerNode.outputVolume = volume
+        }
+    }
+
+    func setOutputMetering(_ enabled: Bool) {
+        queue.async { [self] in
+            outputMetering = enabled
+            if !enabled { outputLevels = [] }
+        }
+    }
+    func readOutputLevels(_ completion: @escaping (Bool, Float, [AudioLevel]) -> Void) {
+        queue.async { [self] in
+            let levels = enabled && !failed && engine?.isRunning == true ? outputLevels : []
+            completion(enabled, volume, levels)
         }
     }
 
@@ -91,6 +134,7 @@ final class CompressorAudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferD
         player = nil; engine = nil; format = nil
         queuedFrames = 0
         dsp = StereoCompressorDSP()
+        outputLevels = []
     }
 
     private func prepare(_ newFormat: AVAudioFormat) throws {
@@ -135,6 +179,7 @@ final class CompressorAudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferD
                 } else { dst[channel].update(from: src[channel], count: count) }
             }
             dsp.process(buffer, settings: settings)
+            if outputMetering { outputLevels = AudioLevel.measure(buffer, previous: outputLevels) }
             queuedFrames += count
             if let diagnosticsURL {
                 diagnosticBuffers += 1
@@ -200,5 +245,16 @@ func testAudioCompressor() {
     let boosted = signal(0.8)
     dsp.process(boosted, settings: CompressorSettings(threshold: 0, ratio: 1, makeup: 12))
     precondition(boosted.floatChannelData![0][47999] <= 0.999)
+    let settled = AVAudioPCMBuffer(pcmFormat: loud.format, frameCapacity: 4800)!
+    settled.frameLength = 4800
+    for channel in 0..<2 {
+        settled.floatChannelData![channel].update(from: loud.floatChannelData![channel].advanced(by: 43200), count: 4800)
+    }
+    let measured = AudioLevel.measure(settled)
+    precondition(abs(measured[0].peak - (-15)) < 0.15, "Output metering does not match processed audio")
+    precondition(abs(measured[1].average - measured[0].average + 6.0206) < 0.01, "Output channel levels incorrect")
+    precondition(measured[0].applying(volume: 0).average == -160, "Muted output meter not silent")
+    precondition(abs(measured[0].applying(volume: 0.5).average - measured[0].average + 6.0206) < 0.01, "Output meter volume gain incorrect")
+    print("Passed output metering checks: processed peaks, channel balance, volume, and mute.")
     print("Passed compressor checks: ratio, threshold, stereo link, 1:1, attack/release, silence, invalid samples, and output ceiling.")
 }

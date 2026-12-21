@@ -30,13 +30,15 @@ final class StereoMeterView: NSView {
             return CGFloat(min(1, max(0, (decibels + 60) / 60)))
         }
     }
+    let meterTitle: String
     var readings: [Reading] = [] { didSet { needsDisplay = true } }
-    override var intrinsicContentSize: NSSize { NSSize(width: 700, height: 66) }
-    override init(frame: NSRect) {
+    override var intrinsicContentSize: NSSize { NSSize(width: 400, height: 54) }
+    init(frame: NSRect, title: String = "INPUT") {
+        meterTitle = title
         super.init(frame: frame)
-        toolTip = "Input audio levels before volume and mute. Green: normal; yellow: above −12 dBFS; red: above −3 dBFS. White line: held peak."
+        toolTip = title == "INPUT" ? "Input levels before compression, volume, and mute, in dBFS." : "Output after compression, makeup gain, viewer volume, and mute, before macOS system volume, in dBFS."
         setAccessibilityElement(true)
-        setAccessibilityLabel("Stereo input level meters")
+        setAccessibilityLabel(title == "INPUT" ? "Stereo input level meters" : "Stereo output level meters")
         setAccessibilityRole(.levelIndicator)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -52,20 +54,20 @@ final class StereoMeterView: NSView {
         }.joined(separator: "; "))
     }
     override func draw(_ dirtyRect: NSRect) {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium)
         let text: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
-        let left: CGFloat = 25
-        let width = max(100, bounds.width - left - 90)
-        "INPUT".draw(at: NSPoint(x: 0, y: 52), withAttributes: text)
+        let left: CGFloat = 64
+        let width = max(100, bounds.width - left - 68)
+        meterTitle.draw(at: NSPoint(x: 0, y: 23), withAttributes: text)
         for tick in [-60, -48, -36, -24, -12, 0] {
             let x = left + width * Reading.position(Float(tick))
             "\(tick)".draw(at: NSPoint(x: x - 7, y: 0), withAttributes: text)
         }
         for channel in 0..<2 {
-            let y: CGFloat = channel == 0 ? 33 : 15
+            let y: CGFloat = channel == 0 ? 31 : 15
             let available = channel < readings.count
             let value = available ? Reading.position(readings[channel].average) : 0
-            (channel == 0 ? "L" : "R").draw(at: NSPoint(x: 4, y: y), withAttributes: text)
+            (channel == 0 ? "L" : "R").draw(at: NSPoint(x: 50, y: y), withAttributes: text)
             for segment in 0..<40 {
                 let fraction = CGFloat(segment + 1) / 40
                 let db = Float(fraction) * 60 - 60
@@ -198,6 +200,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let meterOutput = AVCaptureAudioDataOutput()
     let meterSink = CompressorAudioSink()
     let meters = StereoMeterView(frame: .zero)
+    let outputMeters = StereoMeterView(frame: .zero, title: "OUTPUT")
+    let meterRow = NSStackView()
     let meterUIReady = DispatchSemaphore(value: 1)
     var captureActivity: NSObjectProtocol?
     var meterTimer: DispatchSourceTimer?
@@ -337,52 +341,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
         let root = NSView(); window.contentView = root
-        controls.orientation = .vertical; controls.detachesHiddenViews = true; controls.alignment = .leading; controls.spacing = 10
-        controls.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
-        let devices = NSStackView(); devices.orientation = .horizontal; devices.spacing = 10
+        controls.orientation = .vertical; controls.detachesHiddenViews = true; controls.alignment = .leading; controls.spacing = 8
+        controls.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 8, right: 14)
+        func row(_ views: [NSView]) -> NSStackView {
+            let stack = NSStackView(views: views)
+            stack.orientation = .horizontal; stack.alignment = .centerY; stack.spacing = 8
+            return stack
+        }
+        func caption(_ text: String) -> NSTextField {
+            let label = NSTextField(labelWithString: text)
+            label.font = .systemFont(ofSize: 12)
+            label.setContentCompressionResistancePriority(.required, for: .horizontal)
+            return label
+        }
+        func spacer() -> NSView {
+            let view = NSView()
+            view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            view.widthAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+            return view
+        }
+        func flexibleWidth(_ view: NSView, minimum: CGFloat, preferred: CGFloat) {
+            view.widthAnchor.constraint(greaterThanOrEqualToConstant: minimum).isActive = true
+            view.widthAnchor.constraint(lessThanOrEqualToConstant: preferred).isActive = true
+            let ideal = view.widthAnchor.constraint(equalToConstant: preferred)
+            ideal.priority = .defaultHigh; ideal.isActive = true
+        }
         videoPicker.target = self; videoPicker.action = #selector(selectionChanged)
-        fpsPicker.target = self; fpsPicker.action = #selector(fpsChanged)
-        fpsPicker.toolTip = "Supported capture frame rates for the selected video device. Auto chooses the fastest suitable mode. Your choice is saved per device."
-        fpsPicker.widthAnchor.constraint(equalToConstant: 140).isActive = true
-        fpsPicker.addItem(withTitle: "Auto (fastest)")
-        fpsPicker.isEnabled = false
         audioPicker.target = self; audioPicker.action = #selector(selectionChanged)
-        videoPicker.toolTip = "Video input. Click Save Defaults to use this device on future launches."
-        audioPicker.toolTip = "Audio input. Click Save Defaults to use this device on future launches."
-        videoPicker.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        audioPicker.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        fpsPicker.target = self; fpsPicker.action = #selector(fpsChanged)
+        videoPicker.toolTip = "Video input. Click Save Defaults to remember it."
+        audioPicker.toolTip = "Audio input. Click Save Defaults to remember it."
+        fpsPicker.toolTip = "Supported capture frame rates. Your choice is saved per device."
+        fpsPicker.addItem(withTitle: "Auto (fastest)"); fpsPicker.isEnabled = false
+        flexibleWidth(videoPicker, minimum: 140, preferred: 190)
+        flexibleWidth(fpsPicker, minimum: 110, preferred: 140)
+        audioPicker.widthAnchor.constraint(equalToConstant: 260).isActive = true
         let save = NSButton(title: "Save Defaults", target: self, action: #selector(saveDefaults))
-        save.bezelStyle = .rounded
-        for v in [NSTextField(labelWithString: "Video"), videoPicker, NSTextField(labelWithString: "Audio"), audioPicker, NSTextField(labelWithString: "FPS"), fpsPicker, save] { devices.addArrangedSubview(v) }
-        let actions = NSStackView(); actions.orientation = .horizontal; actions.spacing = 10
+        let full = NSButton(title: "Full Screen", target: self, action: #selector(fullScreen))
         muteButton.target = self; muteButton.action = #selector(toggleMute); muteButton.bezelStyle = .rounded
         meterButton.target = self; meterButton.action = #selector(toggleMeters); meterButton.bezelStyle = .rounded
         meterButton.title = metersEnabled ? "Hide Meters" : "Show Meters"
-        meterButton.toolTip = "Turn input level meters on or off. Hiding meters also stops their processing to save CPU."
-        meters.isHidden = !metersEnabled
+        meterButton.toolTip = "Show or hide both input and output meters."
+        meterRow.isHidden = !metersEnabled
         let slider = NSSlider(value: Double(defaults.object(forKey: "volume") as? Float ?? 1), minValue: 0, maxValue: 1, target: self, action: #selector(volumeChanged(_:)))
-        slider.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        slider.widthAnchor.constraint(equalToConstant: 150).isActive = true
         slider.toolTip = "Capture audio playback volume"
         let retry = NSButton(title: "Retry", target: self, action: #selector(self.retry))
-        let full = NSButton(title: "Full Screen", target: self, action: #selector(fullScreen))
-        appearancePicker.target = self
-        appearancePicker.action = #selector(appearanceChanged)
-        appearancePicker.toolTip = "Choose Light, Dark, or automatically match your Mac. Saved immediately."
+        appearancePicker.target = self; appearancePicker.action = #selector(appearanceChanged)
+        appearancePicker.toolTip = "Light, Dark, or Match Mac. Saved immediately."
         for (title, value) in [("Match Mac", "system"), ("Light", "light"), ("Dark", "dark")] {
             appearancePicker.addItem(withTitle: title)
             appearancePicker.lastItem?.representedObject = value
         }
-        let savedAppearance = defaults.string(forKey: "appearanceMode") ?? "system"
-        appearancePicker.selectItem(at: ["system", "light", "dark"].firstIndex(of: savedAppearance) ?? 0)
-        appearancePicker.widthAnchor.constraint(equalToConstant: 140).isActive = true
-        saveStatus.textColor = .secondaryLabelColor
-        saveStatus.font = .systemFont(ofSize: 11)
+        appearancePicker.selectItem(at: ["system", "light", "dark"].firstIndex(of: defaults.string(forKey: "appearanceMode") ?? "system") ?? 0)
+        flexibleWidth(appearancePicker, minimum: 110, preferred: 140)
         hideControlsButton.target = self; hideControlsButton.action = #selector(toggleControls)
-        hideControlsButton.bezelStyle = .rounded
-        hideControlsButton.toolTip = "Hide the bottom controls (Command-Shift-H). Use View → Show Controls or the button over the video to restore them."
-        for v in [muteButton, slider, retry, full, meterButton, NSTextField(labelWithString: "Appearance"), appearancePicker, hideControlsButton] { actions.addArrangedSubview(v) }
-        status.font = .systemFont(ofSize: 12); status.textColor = .secondaryLabelColor
-        status.lineBreakMode = .byTruncatingTail
+        hideControlsButton.toolTip = "Hide the bottom panel. Restore it with Show Controls or Command-Shift-H."
+        for button in [save, full, hideControlsButton, meterButton] {
+            button.bezelStyle = .rounded
+            button.widthAnchor.constraint(equalToConstant: 104).isActive = true
+        }
+        let headerRow = row([caption("Video"), videoPicker, caption("FPS"), fpsPicker, caption("Appearance"), appearancePicker, spacer(), save, hideControlsButton])
+        let audioRow = row([caption("Audio"), audioPicker, spacer(), full, meterButton])
+        let transportRow = row([muteButton, slider, retry, spacer()])
+        saveStatus.textColor = .secondaryLabelColor; saveStatus.font = .systemFont(ofSize: 11)
+        saveStatus.lineBreakMode = .byTruncatingTail
+        saveStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        status.font = .systemFont(ofSize: 11); status.textColor = .secondaryLabelColor
+        status.lineBreakMode = .byTruncatingTail; status.alignment = .right
+        let footerRow = row([saveStatus, spacer(), status])
+        meterRow.orientation = .horizontal; meterRow.alignment = .centerY; meterRow.spacing = 24
+        meterRow.distribution = .fillEqually
+        meterRow.addArrangedSubview(meters); meterRow.addArrangedSubview(outputMeters)
         let compressorRow = NSStackView()
         compressorRow.orientation = .horizontal; compressorRow.alignment = .centerY; compressorRow.spacing = 12
         compressorToggle.target = self; compressorToggle.action = #selector(compressorToggled)
@@ -419,7 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         gainReductionMeter.heightAnchor.constraint(equalToConstant: 22).isActive = true
         compressorRow.addArrangedSubview(gainReductionMeter)
         updateCompressorControls()
-        for v in [devices, actions, compressorRow, meters, saveStatus, status] { controls.addArrangedSubview(v) }
+        for v in [headerRow, audioRow, transportRow, compressorRow, meterRow, footerRow] { controls.addArrangedSubview(v) }
         root.addSubview(preview); root.addSubview(controls)
         showControlsButton.target = self; showControlsButton.action = #selector(toggleControls)
         showControlsButton.bezelStyle = .rounded
@@ -431,11 +461,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             preview.leadingAnchor.constraint(equalTo: root.leadingAnchor), preview.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             preview.topAnchor.constraint(equalTo: root.topAnchor),
             controls.leadingAnchor.constraint(equalTo: root.leadingAnchor), controls.trailingAnchor.constraint(equalTo: root.trailingAnchor), controls.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            meters.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
-            devices.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -32),
-            compressorRow.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32),
-            videoPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190), audioPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 190),
-            status.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -32),
+            headerRow.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -28),
+            audioRow.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -28),
+            transportRow.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -28),
+            meterRow.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -28),
+            meters.heightAnchor.constraint(equalToConstant: 54),
+            outputMeters.heightAnchor.constraint(equalToConstant: 54),
+            footerRow.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -28),
+            compressorRow.widthAnchor.constraint(lessThanOrEqualTo: controls.widthAnchor, constant: -28),
+            saveStatus.widthAnchor.constraint(lessThanOrEqualTo: footerRow.widthAnchor, multiplier: 0.4),
             showControlsButton.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
             showControlsButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16)
         ])
@@ -459,6 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSLayoutConstraint.activate([controlsHidden ? previewToBottom! : previewToControls!])
         window.contentView?.layoutSubtreeIfNeeded()
         startGainReductionMeter()
+        meterSink.setOutputMetering(metersEnabled && !controlsHidden)
         let visible = !controlsHidden
         let poll = visible && metersEnabled
         queue.async { [self] in
@@ -521,6 +556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         default: NSApp.appearance = nil // Inherit macOS appearance, including automatic changes.
         }
         meters.needsDisplay = true
+        outputMeters.needsDisplay = true
     }
 
     @objc func appearanceChanged() {
@@ -541,11 +577,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let readings = channels.prefix(2).map { channel in
                 StereoMeterView.Reading(average: channel.averagePowerLevel, peak: channel.peakHoldLevel)
             }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                defer { self.meterUIReady.signal() }
-                guard self.metersEnabled, !self.controlsHidden else { return }
-                self.meters.update(readings)
+            self.meterSink.readOutputLevels { [weak self] processing, volume, processedLevels in
+                let sourceLevels = processing ? processedLevels : readings.map { AudioLevel(average: $0.average, peak: $0.peak) }
+                let output = sourceLevels.map { level -> StereoMeterView.Reading in
+                    let adjusted = level.applying(volume: volume)
+                    return StereoMeterView.Reading(average: adjusted.average, peak: adjusted.peak)
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    defer { self.meterUIReady.signal() }
+                    guard self.metersEnabled, !self.controlsHidden else { return }
+                    self.meters.update(readings)
+                    self.outputMeters.update(output)
+                }
             }
         }
         meterTimer = timer
@@ -560,9 +604,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func toggleMeters() {
         metersEnabled.toggle()
         defaults.set(metersEnabled, forKey: "metersEnabled")
-        meters.isHidden = !metersEnabled
+        meterRow.isHidden = !metersEnabled
         meters.update([])
+        outputMeters.update([])
         meterButton.title = metersEnabled ? "Hide Meters" : "Show Meters"
+        meterSink.setOutputMetering(metersEnabled && !controlsHidden)
         let enabled = metersEnabled
         let processing = compressorEnabled
         let requestedFPS = selectedFPS
@@ -815,7 +861,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.8.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); gainReductionTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
