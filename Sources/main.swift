@@ -277,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             statsOutput.alwaysDiscardsLateVideoFrames = true
             statsOutput.setSampleBufferDelegate(statsSink, queue: statsQueue)
         }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(systemAppearanceChanged), name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
         applyAppearance()
         buildMenus()
         buildWindow()
@@ -374,7 +375,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         fpsPicker.toolTip = "Supported capture frame rates. Your choice is saved per device."
         fpsPicker.addItem(withTitle: "Auto (fastest)"); fpsPicker.isEnabled = false
         flexibleWidth(videoPicker, minimum: 190, preferred: 260)
-        flexibleWidth(fpsPicker, minimum: 110, preferred: 140)
+        fpsPicker.setContentHuggingPriority(.required, for: .horizontal)
+        fpsPicker.setContentCompressionResistancePriority(.required, for: .horizontal)
         let save = NSButton(title: "Save Defaults", target: self, action: #selector(saveDefaults))
         let full = NSButton(title: "Full Screen", target: self, action: #selector(fullScreen))
         muteButton.target = self; muteButton.action = #selector(toggleMute); muteButton.bezelStyle = .rounded
@@ -393,7 +395,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             appearancePicker.lastItem?.representedObject = value
         }
         appearancePicker.selectItem(at: ["system", "light", "dark"].firstIndex(of: defaults.string(forKey: "appearanceMode") ?? "system") ?? 0)
-        flexibleWidth(appearancePicker, minimum: 110, preferred: 140)
+        appearancePicker.setContentHuggingPriority(.required, for: .horizontal)
+        appearancePicker.setContentCompressionResistancePriority(.required, for: .horizontal)
         hideControlsButton.target = self; hideControlsButton.action = #selector(toggleControls)
         hideControlsButton.toolTip = "Hide the bottom panel. Restore it with Show Controls or Command-Shift-H."
         for button in [reconnect, save, full, hideControlsButton, meterButton] {
@@ -556,10 +559,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         switch defaults.string(forKey: "appearanceMode") {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-        default: NSApp.appearance = nil // Inherit macOS appearance, including automatic changes.
+        default:
+            // A standalone AppKit app can inherit Aqua even when macOS is Dark.
+            // Resolve the global preference explicitly rather than inheriting it.
+            let style = CFPreferencesCopyValue("AppleInterfaceStyle" as CFString, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? String
+            NSApp.appearance = NSAppearance(named: style?.caseInsensitiveCompare("Dark") == .orderedSame ? .darkAqua : .aqua)
         }
         meters.needsDisplay = true
         outputMeters.needsDisplay = true
+    }
+
+    @objc func systemAppearanceChanged() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !["light", "dark"].contains(self.defaults.string(forKey: "appearanceMode") ?? "system") else { return }
+            CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+            self.applyAppearance()
+        }
     }
 
     @objc func appearanceChanged() {
@@ -864,10 +879,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.2", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.3", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); gainReductionTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
+    func applicationWillTerminate(_ notification: Notification) { DistributedNotificationCenter.default().removeObserver(self); retryTimer?.invalidate(); gainReductionTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
 }
 
 if CommandLine.arguments.contains("--test-compressor") {
