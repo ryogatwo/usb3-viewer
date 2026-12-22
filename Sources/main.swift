@@ -337,7 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "USB3 Viewer"
-        window.minSize = NSSize(width: 860, height: 480)
+        window.minSize = NSSize(width: 800, height: 480)
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
@@ -374,7 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         audioPicker.toolTip = "Audio input. Click Save Defaults to remember it."
         fpsPicker.toolTip = "Supported capture frame rates. Your choice is saved per device."
         fpsPicker.addItem(withTitle: "Auto (fastest)"); fpsPicker.isEnabled = false
-        flexibleWidth(videoPicker, minimum: 190, preferred: 260)
+        flexibleWidth(videoPicker, minimum: 150, preferred: 260)
         fpsPicker.setContentHuggingPriority(.required, for: .horizontal)
         fpsPicker.setContentCompressionResistancePriority(.required, for: .horizontal)
         let save = NSButton(title: "Save Defaults", target: self, action: #selector(saveDefaults))
@@ -422,7 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         compressorToggle.target = self; compressorToggle.action = #selector(compressorToggled)
         compressorToggle.toolTip = "Compress playback audio. Off uses the original direct audio preview."
         compressorToggle.widthAnchor.constraint(equalToConstant: 96).isActive = true
-        let preferredRowWidth = compressorRow.widthAnchor.constraint(equalToConstant: 906)
+        let preferredRowWidth = compressorRow.widthAnchor.constraint(equalToConstant: 852)
         preferredRowWidth.priority = .defaultHigh
         preferredRowWidth.isActive = true
         compressorRow.addArrangedSubview(compressorToggle)
@@ -439,12 +439,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             preferredWidth.priority = .defaultHigh; preferredWidth.isActive = true
             label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
             label.alignment = .right
-            label.widthAnchor.constraint(equalToConstant: 110).isActive = true
+            let labelWidth: CGFloat = label === thresholdLabel ? 110 : (label === ratioLabel ? 76 : 90)
+            label.widthAnchor.constraint(equalToConstant: labelWidth).isActive = true
             let pair = NSStackView(views: [label, slider])
             pair.orientation = .horizontal
             pair.alignment = .centerY
             pair.spacing = 4
-            pair.widthAnchor.constraint(equalTo: slider.widthAnchor, constant: 114).isActive = true
+            pair.widthAnchor.constraint(equalTo: slider.widthAnchor, constant: labelWidth + 4).isActive = true
             compressorRow.addArrangedSubview(pair)
         }
         thresholdSlider.widthAnchor.constraint(equalTo: ratioSlider.widthAnchor).isActive = true
@@ -879,7 +880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.3", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.4", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { DistributedNotificationCenter.default().removeObserver(self); retryTimer?.invalidate(); gainReductionTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
