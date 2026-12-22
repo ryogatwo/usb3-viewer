@@ -336,7 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "USB3 Viewer"
-        window.minSize = NSSize(width: 1040, height: 480)
+        window.minSize = NSSize(width: 860, height: 480)
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
@@ -402,9 +402,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let videoLabel = caption("Video")
         let audioLabel = caption("Audio")
-        let headerRow = row([videoLabel, videoPicker, caption("FPS"), fpsPicker, caption("Appearance"), appearancePicker, spacer(), reconnect, save, hideControlsButton])
+        let headerRow = row([videoLabel, videoPicker, caption("FPS"), fpsPicker, caption("Appearance"), appearancePicker, spacer(), save, hideControlsButton])
         let audioRow = row([audioLabel, audioPicker, spacer(), full, meterButton])
-        let transportRow = row([caption("Volume"), slider, muteButton, spacer()])
+        let transportRow = row([caption("Volume"), slider, muteButton, spacer(), reconnect])
         saveStatus.textColor = .secondaryLabelColor; saveStatus.font = .systemFont(ofSize: 11)
         saveStatus.lineBreakMode = .byTruncatingTail
         saveStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -864,7 +864,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.1", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.2", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); gainReductionTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
