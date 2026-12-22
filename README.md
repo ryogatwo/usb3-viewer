@@ -17,13 +17,14 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 - Volume and mute controls that persist between launches.
 - Optional stereo-linked audio compressor with saved threshold, ratio, and makeup-gain controls.
 - Full-screen viewing and a Re-connect button for reconnecting.
+- Window size and position are saved automatically and restored on launch. Save Defaults also saves the current window layout.
 - Hide Meters / Show Meters button; hiding meters stops their processing and remembers your preference.
 - Waits for a saved device instead of silently switching to a different camera or microphone.
 - No media recording, uploads, analytics, or network service required.
 
 ## Download and run
 
-Download **USB3-Viewer-v1.9.4-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.9.5-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 

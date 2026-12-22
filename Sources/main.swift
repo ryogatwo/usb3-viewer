@@ -483,7 +483,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         previewToControls = preview.bottomAnchor.constraint(equalTo: controls.topAnchor)
         previewToBottom = preview.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         updateControlsVisibility()
-        window.center(); window.makeKeyAndOrderFront(nil)
+        // AppKit saves frame changes and restores them safely for the current displays.
+        if !window.setFrameUsingName("CaptureWindow") { window.center() }
+        window.setFrameAutosaveName("CaptureWindow")
+        window.makeKeyAndOrderFront(nil)
     }
 
     @objc func toggleControls() {
@@ -738,9 +741,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         runtimeFailure = false; startCapture()
     }
     @objc func saveDefaults() {
+        if !window.styleMask.contains(.fullScreen) { window.saveFrame(usingName: "CaptureWindow") }
         guard let videoID = videoPicker.selectedItem?.representedObject as? String,
               let audioID = audioPicker.selectedItem?.representedObject as? String else {
-            saveStatus.stringValue = "Select a connected video device and audio device first."; return
+            saveStatus.stringValue = "Window layout saved. Select connected video and audio devices to save their defaults."; return
         }
         defaults.set(videoID, forKey: "videoID"); defaults.set(audioID, forKey: "audioID")
         defaults.set(videoPicker.titleOfSelectedItem, forKey: "videoName"); defaults.set(audioPicker.titleOfSelectedItem, forKey: "audioName")
@@ -880,7 +884,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.4", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.5", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { DistributedNotificationCenter.default().removeObserver(self); retryTimer?.invalidate(); gainReductionTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
