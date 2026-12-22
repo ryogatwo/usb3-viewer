@@ -16,14 +16,14 @@ Select your devices once, click **Save Defaults**, and launch directly into the 
 - Side-by-side input and output stereo meters with dBFS readings, colored level bars, and held peak markers.
 - Volume and mute controls that persist between launches.
 - Optional stereo-linked audio compressor with saved threshold, ratio, and makeup-gain controls.
-- Full-screen viewing and a Retry button for reconnecting.
+- Full-screen viewing and a Re-connect button for reconnecting.
 - Hide Meters / Show Meters button; hiding meters stops their processing and remembers your preference.
 - Waits for a saved device instead of silently switching to a different camera or microphone.
 - No media recording, uploads, analytics, or network service required.
 
 ## Download and run
 
-Download **USB3-Viewer-v1.9.0-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
+Download **USB3-Viewer-v1.9.1-macOS-arm64.zip** from [Releases](https://github.com/ryogatwo/usb3-viewer/releases/latest), unzip it, and move **USB3 Viewer.app** to Applications or another folder of your choice.
 
 **Requirements:** an Apple Silicon Mac running macOS 13 or later, and a capture device exposed to macOS as a video and/or audio input. Tested with an UltraSemi USB3 Video capture device on macOS 15.7.2.
 
@@ -35,7 +35,7 @@ Official releases from version 1.4.1 use Developer ID signing, the hardened runt
 
 Choose **FPS** to apply a supported capture rate immediately; this choice is saved automatically for that video device. **Auto (fastest)** keeps the low-latency automatic mode. The tested card offers 10, 20, 30, 50, and 60 fps. For devices with continuous rate ranges, the selector offers standard rates inside those ranges plus their endpoints. If a saved rate is unavailable, the app uses Auto and shows a notice.
 
-The capture feed starts automatically. Audio plays through your current macOS output device. If QuickTime or another app holds the capture device and the feed fails, close its capture window, then click **Retry**.
+The capture feed starts automatically. Audio plays through your current macOS output device. If QuickTime or another app holds the capture device and the feed fails, close its capture window, then click **Re-connect**.
 
 The compact bottom panel groups video, FPS, appearance, audio, playback, and compressor controls above side-by-side stereo meters. INPUT shows levels before processing; OUTPUT shows levels after compression, makeup gain, viewer volume, and mute, before macOS system volume. Both use a −60 to 0 dBFS scale. With compression bypassed, output readings are derived from input levels and viewer volume. Yellow starts at −12 dBFS and red at −3 dBFS. A white marker shows the held peak. A missing channel displays a dash, so mono devices do not appear to supply stereo.
 
@@ -64,7 +64,7 @@ Click **Hide Controls** to hide the entire bottom panel and give the space to th
 | Show / hide bottom controls | Command-Shift-H |
 | Full screen | Control-Command-F |
 | Mute / unmute | Command-M |
-| Retry capture | Command-R |
+| Re-connect capture | Command-R |
 | Quit | Command-Q |
 
 ## Build from source

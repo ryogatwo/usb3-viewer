@@ -302,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         observers.append(NotificationCenter.default.addObserver(forName: .AVCaptureSessionRuntimeError, object: session, queue: .main) { [weak self] note in
             self?.runtimeFailure = true
-            self?.status.stringValue = "Capture interrupted. Close other capture windows if needed, then click Retry."
+            self?.status.stringValue = "Capture interrupted. Close other capture windows if needed, then click Re-connect."
         })
         retryTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self, self.permissionGranted, !self.configuring, !self.runtimeFailure else { return }
@@ -324,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let viewMenu = NSMenu(title: "View"); viewItem.submenu = viewMenu
         viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(fullScreen), keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
         viewMenu.addItem(withTitle: "Mute / Unmute", action: #selector(toggleMute), keyEquivalent: "m")
-        viewMenu.addItem(withTitle: "Retry Capture", action: #selector(retry), keyEquivalent: "r")
+        viewMenu.addItem(withTitle: "Re-connect", action: #selector(retry), keyEquivalent: "r")
         viewMenu.addItem(.separator())
         controlsMenuItem.target = self
         controlsMenuItem.action = #selector(toggleControls)
@@ -336,7 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "USB3 Viewer"
-        window.minSize = NSSize(width: 860, height: 480)
+        window.minSize = NSSize(width: 1040, height: 480)
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
@@ -373,9 +373,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         audioPicker.toolTip = "Audio input. Click Save Defaults to remember it."
         fpsPicker.toolTip = "Supported capture frame rates. Your choice is saved per device."
         fpsPicker.addItem(withTitle: "Auto (fastest)"); fpsPicker.isEnabled = false
-        flexibleWidth(videoPicker, minimum: 140, preferred: 190)
+        flexibleWidth(videoPicker, minimum: 190, preferred: 260)
         flexibleWidth(fpsPicker, minimum: 110, preferred: 140)
-        audioPicker.widthAnchor.constraint(equalToConstant: 260).isActive = true
         let save = NSButton(title: "Save Defaults", target: self, action: #selector(saveDefaults))
         let full = NSButton(title: "Full Screen", target: self, action: #selector(fullScreen))
         muteButton.target = self; muteButton.action = #selector(toggleMute); muteButton.bezelStyle = .rounded
@@ -384,9 +383,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         meterButton.toolTip = "Show or hide both input and output meters."
         meterRow.isHidden = !metersEnabled
         let slider = NSSlider(value: Double(defaults.object(forKey: "volume") as? Float ?? 1), minValue: 0, maxValue: 1, target: self, action: #selector(volumeChanged(_:)))
-        slider.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        slider.widthAnchor.constraint(equalToConstant: 200).isActive = true
         slider.toolTip = "Capture audio playback volume"
-        let retry = NSButton(title: "Retry", target: self, action: #selector(self.retry))
+        let reconnect = NSButton(title: "Re-connect", target: self, action: #selector(self.retry))
         appearancePicker.target = self; appearancePicker.action = #selector(appearanceChanged)
         appearancePicker.toolTip = "Light, Dark, or Match Mac. Saved immediately."
         for (title, value) in [("Match Mac", "system"), ("Light", "light"), ("Dark", "dark")] {
@@ -397,13 +396,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         flexibleWidth(appearancePicker, minimum: 110, preferred: 140)
         hideControlsButton.target = self; hideControlsButton.action = #selector(toggleControls)
         hideControlsButton.toolTip = "Hide the bottom panel. Restore it with Show Controls or Command-Shift-H."
-        for button in [save, full, hideControlsButton, meterButton] {
+        for button in [reconnect, save, full, hideControlsButton, meterButton] {
             button.bezelStyle = .rounded
             button.widthAnchor.constraint(equalToConstant: 104).isActive = true
         }
-        let headerRow = row([caption("Video"), videoPicker, caption("FPS"), fpsPicker, caption("Appearance"), appearancePicker, spacer(), save, hideControlsButton])
-        let audioRow = row([caption("Audio"), audioPicker, spacer(), full, meterButton])
-        let transportRow = row([muteButton, slider, retry, spacer()])
+        let videoLabel = caption("Video")
+        let audioLabel = caption("Audio")
+        let headerRow = row([videoLabel, videoPicker, caption("FPS"), fpsPicker, caption("Appearance"), appearancePicker, spacer(), reconnect, save, hideControlsButton])
+        let audioRow = row([audioLabel, audioPicker, spacer(), full, meterButton])
+        let transportRow = row([caption("Volume"), slider, muteButton, spacer()])
         saveStatus.textColor = .secondaryLabelColor; saveStatus.font = .systemFont(ofSize: 11)
         saveStatus.lineBreakMode = .byTruncatingTail
         saveStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -461,6 +462,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             preview.leadingAnchor.constraint(equalTo: root.leadingAnchor), preview.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             preview.topAnchor.constraint(equalTo: root.topAnchor),
             controls.leadingAnchor.constraint(equalTo: root.leadingAnchor), controls.trailingAnchor.constraint(equalTo: root.trailingAnchor), controls.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            videoLabel.widthAnchor.constraint(equalTo: audioLabel.widthAnchor),
+            audioPicker.widthAnchor.constraint(equalTo: videoPicker.widthAnchor),
             headerRow.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -28),
             audioRow.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -28),
             transportRow.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -28),
@@ -803,7 +806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 do {
                     let input = try AVCaptureDeviceInput(device: video)
                     if session.canAddInput(input) { session.addInput(input); videoConnected = true }
-                    else { messages.append("Video input unavailable; close QuickTime’s capture window and Retry.") }
+                    else { messages.append("Video input unavailable; close QuickTime’s capture window and click Re-connect.") }
                 } catch { messages.append("Video: \(error.localizedDescription)") }
             } else { messages.append("Waiting for selected video device.") }
             if let audio, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
@@ -821,7 +824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         if session.canAddOutput(audioPreview) {
                             session.addOutput(audioPreview); audioPreview.volume = processing ? 0 : playbackVolume; audioConnected = true
                         } else { messages.append("Audio playback unavailable.") }
-                    } else { messages.append("Audio input unavailable; close other capture windows and Retry.") }
+                    } else { messages.append("Audio input unavailable; close other capture windows and click Re-connect.") }
                 } catch { messages.append("Audio: \(error.localizedDescription)") }
             } else { messages.append("Waiting for selected audio device or Microphone permission.") }
             if statsSink != nil && session.canAddOutput(statsOutput) { session.addOutput(statsOutput) }
@@ -841,7 +844,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 currentAudioID = audioConnected && running ? audioID : nil
                 configuring = false
                 if pendingConfiguration { pendingConfiguration = false; startCapture(); return }
-                status.stringValue = !running && videoConnected ? "Unable to start. Close QuickTime’s capture window if needed, then click Retry." : message
+                status.stringValue = !running && videoConnected ? "Unable to start. Close QuickTime’s capture window if needed, then click Re-connect." : message
             }
         }
     }
@@ -861,7 +864,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func fullScreen() { window.toggleFullScreen(nil) }
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.0", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "USB3 Viewer", .applicationVersion: "1.9.1", .credits: NSAttributedString(string: "Live capture preview with saved video and audio defaults.\nNo recording or files created.")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { retryTimer?.invalidate(); gainReductionTimer?.invalidate(); queue.sync { stopMeterPolling(); session.stopRunning(); meterSink.shutdown() }; if let captureActivity { ProcessInfo.processInfo.endActivity(captureActivity) } }
